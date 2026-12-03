@@ -53,6 +53,7 @@ test('документ оборудования загружается в пап
   await page.getByRole('searchbox', { name: 'Поиск' }).fill('НЦ-80')
   await listRow(page, /Насос центробежный НЦ-80/).click()
   const card = page.getByRole('dialog', { name: /Насос центробежный НЦ-80/ })
+  await card.getByRole('tab', { name: 'Документы' }).click()
 
   const passportName = 'Паспорт НЦ-80.pdf'
   const passport = card.getByRole('button', { name: passportName, exact: true })
