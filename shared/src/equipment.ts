@@ -1,7 +1,7 @@
 import type { RoleId } from './roles.js'
 
 export type EquipmentType = 'SERIAL' | 'CONSUMABLE'
-export type EquipmentCondition = 'OK' | 'NEEDS_REPAIR' | 'IN_REPAIR' | 'IRREPARABLE'
+export type EquipmentCondition = 'OK' | 'NEEDS_REPAIR' | 'IN_REPAIR' | 'REPAIRED' | 'IRREPARABLE'
 export type OwnerType = 'USER' | 'WAREHOUSE'
 export type TransferStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED'
 export type FillStatus = 'OK' | 'NEEDS_FIX' | 'PENDING_REVIEW'
@@ -34,6 +34,9 @@ export type EquipmentHistoryAction =
   | 'DOCUMENT_REMOVED'
   | 'FILL_FLAGGED'
   | 'FILL_CONFIRMED'
+  | 'REMARK_ADDED'
+  | 'REMARK_UPDATED'
+  | 'REMARK_REMOVED'
 
 export type RolePermissions = Record<RoleId, EquipmentPermission[]>
 
@@ -91,6 +94,17 @@ export interface EquipmentDocument {
   addedBy: string
 }
 
+/** Free-form journal entry on an equipment card (not fillStatus / conditionNote). */
+export interface EquipmentRemark {
+  id: string
+  equipmentId: string
+  text: string
+  authorUserId: string
+  authorName: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface EquipmentItem {
   id: string
   name: string
@@ -112,6 +126,8 @@ export interface EquipmentItem {
   pendingTransferId?: string | null
   fillStatus: FillStatus
   fillComment?: string | null
+  /** Set when the item arrives on the system repair warehouse; cleared after accept leaving it. */
+  repairArrivedAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -205,11 +221,26 @@ export const CONDITION_LABEL: Record<EquipmentCondition, string> = {
   OK: 'Исправное',
   NEEDS_REPAIR: 'Требует ремонта',
   IN_REPAIR: 'В ремонте',
+  REPAIRED: 'Отремонтировано',
   IRREPARABLE: 'Не подлежит ремонту',
 }
 
+/** Conditions allowed outside the system repair warehouse (REPAIRED is repair-only). */
+export const DEFAULT_CONDITION_VALUES: EquipmentCondition[] = ['OK', 'NEEDS_REPAIR', 'IN_REPAIR', 'IRREPARABLE']
+
+/** Only two working states while the item sits on the repair warehouse. */
+export const REPAIR_WAREHOUSE_CONDITIONS: EquipmentCondition[] = ['IN_REPAIR', 'REPAIRED']
+
 export const CONDITION_OPTIONS = (Object.entries(CONDITION_LABEL) as [EquipmentCondition, string][]).map(
   ([value, label]) => ({ value, label }),
+)
+
+export const DEFAULT_CONDITION_OPTIONS = CONDITION_OPTIONS.filter((opt) =>
+  DEFAULT_CONDITION_VALUES.includes(opt.value),
+)
+
+export const REPAIR_WAREHOUSE_CONDITION_OPTIONS = CONDITION_OPTIONS.filter((opt) =>
+  REPAIR_WAREHOUSE_CONDITIONS.includes(opt.value),
 )
 
 export const TYPE_LABEL: Record<EquipmentType, string> = {
@@ -270,7 +301,16 @@ export const HISTORY_ACTION_LABEL: Record<EquipmentHistoryAction, string> = {
   DOCUMENT_REMOVED: 'Удалён документ',
   FILL_FLAGGED: 'Замечание по заполнению',
   FILL_CONFIRMED: 'Заполнение подтверждено',
+  REMARK_ADDED: 'Добавлено примечание',
+  REMARK_UPDATED: 'Примечание изменено',
+  REMARK_REMOVED: 'Примечание удалено',
 }
+
+export const REMARK_TEXT_MAX = 500
+export const REMARK_HISTORY_SNIPPET = 80
+/** Stale threshold for `equipment.repair_stale` (7 × 24h). */
+export const REPAIR_STALE_MS = 7 * 24 * 60 * 60 * 1000
+export const REPAIR_LEAVE_BLOCK_MESSAGE = 'Сначала отметьте «Отремонтировано».'
 
 export const PERMISSION_LABEL: Record<EquipmentPermission, string> = {
   view_own: 'Видеть своё',
@@ -380,10 +420,16 @@ export function canViewAllList(auth: EquipmentAuth) {
   return auth.can('view_all') || isPrivileged(auth)
 }
 
-export function canTransferItem(auth: EquipmentAuth, item: EquipmentItem, transfers: Transfer[]) {
+export function canTransferItem(
+  auth: EquipmentAuth,
+  item: EquipmentItem,
+  transfers: Transfer[],
+  warehouses: Warehouse[] = [],
+) {
   if (!auth.can('transfer')) return false
   if (isPendingAccept(item, transfers)) return false
   if (isFillBlocked(item)) return false
+  if (!canLeaveRepairWarehouse(item, warehouses)) return false
   return canActOnItem(auth, item)
 }
 
@@ -483,7 +529,7 @@ export function canExport(auth: EquipmentAuth) {
 }
 
 export function conditionTone(condition: EquipmentCondition) {
-  if (condition === 'OK') return 'ok'
+  if (condition === 'OK' || condition === 'REPAIRED') return 'ok'
   if (condition === 'NEEDS_REPAIR') return 'warn'
   if (condition === 'IN_REPAIR') return 'repair'
   return 'bad'
@@ -493,14 +539,107 @@ export function conditionNeedsNote(condition: EquipmentCondition) {
   return CONDITIONS_NEEDING_NOTE.includes(condition)
 }
 
+export function findRepairWarehouse(warehouses: Warehouse[]) {
+  return warehouses.find((w) => w.slug === REPAIR_WAREHOUSE_SLUG) ?? null
+}
+
+export function isOnRepairWarehouse(item: Pick<EquipmentItem, 'ownerType' | 'ownerWarehouseId'>, warehouses: Warehouse[]) {
+  const repair = findRepairWarehouse(warehouses)
+  return Boolean(
+    repair && item.ownerType === 'WAREHOUSE' && item.ownerWarehouseId === repair.id,
+  )
+}
+
+/** Transfer off the repair base is allowed only from REPAIRED. */
+export function canLeaveRepairWarehouse(
+  item: Pick<EquipmentItem, 'ownerType' | 'ownerWarehouseId' | 'condition'>,
+  warehouses: Warehouse[],
+) {
+  if (!isOnRepairWarehouse(item, warehouses)) return true
+  return item.condition === 'REPAIRED'
+}
+
+export function conditionOptionsFor(
+  item: Pick<EquipmentItem, 'ownerType' | 'ownerWarehouseId'>,
+  warehouses: Warehouse[],
+) {
+  return isOnRepairWarehouse(item, warehouses) ? REPAIR_WAREHOUSE_CONDITION_OPTIONS : DEFAULT_CONDITION_OPTIONS
+}
+
+export function isAllowedConditionFor(
+  condition: EquipmentCondition,
+  item: Pick<EquipmentItem, 'ownerType' | 'ownerWarehouseId'>,
+  warehouses: Warehouse[],
+) {
+  if (isOnRepairWarehouse(item, warehouses)) return REPAIR_WAREHOUSE_CONDITIONS.includes(condition)
+  return condition !== 'REPAIRED' && condition in CONDITION_LABEL
+}
+
 /** Returns the stored note or an error text; OK never keeps a note. */
-export function normalizeConditionNote(condition: EquipmentCondition, note: unknown): { note: string | null } | { error: string } {
+export function normalizeConditionNote(
+  condition: EquipmentCondition,
+  note: unknown,
+  options?: { requireNote?: boolean },
+): { note: string | null } | { error: string } {
   if (condition === 'OK') return { note: null }
   const text = typeof note === 'string' ? note.trim() : ''
-  if (conditionNeedsNote(condition) && text.length < 3) {
+  const requireNote = options?.requireNote ?? conditionNeedsNote(condition)
+  if (requireNote && text.length < 3) {
     return { error: 'Укажите пояснение: что случилось с оборудованием' }
   }
   return { note: text || null }
+}
+
+/** Trim + length 1…500 for journal remarks. */
+export function normalizeRemarkText(raw: unknown): { text: string } | { error: string } {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text) return { error: 'Введите текст примечания' }
+  if (text.length > REMARK_TEXT_MAX) return { error: `Текст примечания не длиннее ${REMARK_TEXT_MAX} символов` }
+  return { text }
+}
+
+export function remarkHistorySnippet(text: string) {
+  const clean = text.trim()
+  if (clean.length <= REMARK_HISTORY_SNIPPET) return clean
+  return `${clean.slice(0, REMARK_HISTORY_SNIPPET - 1)}…`
+}
+
+/** Create when canEditItem and not pending; edit/delete — author or privileged. */
+export function canCreateRemark(auth: EquipmentAuth, item: EquipmentItem, transfers: Transfer[]) {
+  if (isPendingAccept(item, transfers)) return false
+  return canEditItem(auth, item)
+}
+
+export function canManageRemark(auth: EquipmentAuth, remark: Pick<EquipmentRemark, 'authorUserId'>) {
+  return isPrivileged(auth) || remark.authorUserId === auth.user.id
+}
+
+/**
+ * Instant when the item became `IN_REPAIR` on the repair base.
+ * Prefers `repairArrivedAt`, then last completed inbound, else `updatedAt`.
+ */
+export function repairStaleSince(
+  item: EquipmentItem,
+  transfers: Transfer[],
+): string | null {
+  if (item.repairArrivedAt) return item.repairArrivedAt
+  const origin = repairOrigin(item, transfers)
+  if (origin?.at) return origin.at
+  return item.updatedAt || null
+}
+
+export function isRepairStale(
+  item: EquipmentItem,
+  transfers: Transfer[],
+  nowMs: number,
+  thresholdMs = REPAIR_STALE_MS,
+) {
+  if (item.condition !== 'IN_REPAIR') return false
+  const since = repairStaleSince(item, transfers)
+  if (!since) return false
+  const arrived = Date.parse(since)
+  if (Number.isNaN(arrived)) return false
+  return nowMs - arrived >= thresholdMs
 }
 
 export function ownerLabel(item: EquipmentItem, people: Pick<EquipmentPerson, 'id' | 'fullName'>[], warehouses: Warehouse[]) {
@@ -635,6 +774,7 @@ export function validateEquipmentDraft(draft: Partial<EquipmentDraft>): string |
   if (fieldsError) return fieldsError
   if (draft.category !== 'CARD') {
     if (!draft.condition || !(draft.condition in CONDITION_LABEL)) return 'Укажите состояние'
+    if (draft.condition === 'REPAIRED') return 'Состояние «Отремонтировано» доступно только на базе «Ремонт»'
     const note = normalizeConditionNote(draft.condition, draft.conditionNote)
     if ('error' in note) return note.error
     if (draft.condition === 'IN_REPAIR') return null

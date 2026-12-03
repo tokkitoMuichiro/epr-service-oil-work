@@ -8,6 +8,7 @@ import type {
   EquipmentHistoryEntry,
   EquipmentItem,
   EquipmentPatch,
+  EquipmentRemark,
   EquipmentState,
   Transfer,
   TransferDraft,
@@ -38,6 +39,22 @@ export const equipmentApi = {
 
   async updateCondition(id: string, condition: EquipmentCondition, note?: string): Promise<EquipmentItem> {
     return (await http.patch<One<EquipmentItem>>(`/equipment/${id}/condition`, { condition, note })).item
+  },
+
+  async listRemarks(id: string): Promise<EquipmentRemark[]> {
+    return (await http.get<{ items: EquipmentRemark[] }>(`/equipment/${id}/remarks`)).items
+  },
+
+  async createRemark(id: string, text: string): Promise<EquipmentRemark> {
+    return (await http.post<One<EquipmentRemark>>(`/equipment/${id}/remarks`, { text })).item
+  },
+
+  async updateRemark(id: string, remarkId: string, text: string): Promise<EquipmentRemark> {
+    return (await http.patch<One<EquipmentRemark>>(`/equipment/${id}/remarks/${remarkId}`, { text })).item
+  },
+
+  removeRemark(id: string, remarkId: string): Promise<void> {
+    return http.delete(`/equipment/${id}/remarks/${remarkId}`)
   },
 
   async createTransfer(draft: TransferDraft): Promise<Transfer> {

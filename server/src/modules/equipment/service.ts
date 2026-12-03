@@ -13,6 +13,7 @@ import {
 import {
   CONDITION_LABEL,
   DOCUMENT_UPLOAD_ERROR,
+  REPAIR_LEAVE_BLOCK_MESSAGE,
   REPAIR_WAREHOUSE_SLUG,
   ROLE_PERMISSIONS,
   assetDisplayName,
@@ -25,23 +26,30 @@ import {
   canConfirmFill,
   canCreate,
   canCreateFor,
+  canCreateRemark,
   canDeleteItem,
   canEditDocuments,
   canEditItem,
   canExport,
   canFlagFill,
+  canLeaveRepairWarehouse,
+  canManageRemark,
   canManageWarehouses,
   canSeeFillComment,
   canTransferItem,
   canViewAllList,
+  isAllowedConditionFor,
   isFillBlocked,
+  isOnRepairWarehouse,
   isPendingAccept,
   mergeEquipmentPatch,
   normalizeConditionNote,
   normalizeEquipmentFields,
+  normalizeRemarkText,
   ownerLabel,
   ownsItem,
   pendingTransfer,
+  remarkHistorySnippet,
   sortEquipment,
   validateEquipmentDraft,
   validateEquipmentPatch,
@@ -60,6 +68,7 @@ import {
   type EquipmentPatch,
   type EquipmentPermission,
   type EquipmentPerson,
+  type EquipmentRemark,
   type EquipmentState,
   type OwnerType,
   type RoleId,
@@ -70,16 +79,25 @@ import {
   type WarehouseDraft,
 } from '../../shared.js'
 import { EQUIPMENT_FOLDER, ensurePath, isFileUnavailable, type Disk } from '../../disk/index.js'
+import type { BitrixIm } from '../bitrix-im/index.js'
+import { createMockBitrixIm } from '../bitrix-im/index.js'
 import {
   EQUIPMENT_FILES_BUCKET,
   EQUIPMENT_KEY,
   diskFileIdOf,
   emptyEquipment,
   equipmentFolderName,
+  migrateEquipmentData,
   withoutDiskFileId,
   type EquipmentData,
   type EquipmentDocumentRecord,
 } from './model.js'
+import {
+  createTransferNotifier,
+  shortEquipmentId,
+  warehouseKeepersWithBitrix,
+  type TransferNotifier,
+} from './transfer-notify.js'
 
 interface Target {
   ownerType: OwnerType
@@ -102,6 +120,16 @@ export interface EquipmentDeps {
   /** All system users, including blocked ones (their names stay in labels). */
   users: () => User[]
   permissionsOf?: (role: RoleId) => EquipmentPermission[]
+  /** Bitrix ЛС; defaults to mock no-op. */
+  bitrixIm?: BitrixIm
+  /** Optional absolute app URL for Bitrix digest deep links. */
+  publicUrl?: string | null
+  /** Test seam for the transfer digest timer. */
+  transferNotify?: {
+    debounceMs?: number
+    setTimeoutFn?: typeof setTimeout
+    clearTimeoutFn?: typeof clearTimeout
+  }
 }
 
 function personOf(user: EquipmentActor): Omit<EquipmentPerson, 'warehouseIds'> {
@@ -111,9 +139,48 @@ function personOf(user: EquipmentActor): Omit<EquipmentPerson, 'warehouseIds'> {
 export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
   const permissionsOf = deps.permissionsOf ?? ((role: RoleId) => [...ROLE_PERMISSIONS[role]])
   const snapshot = storage.snapshot<EquipmentData>(EQUIPMENT_KEY, { empty: emptyEquipment })
-  const state = snapshot.state
+  const state = migrateEquipmentData(snapshot.state)
   const legacyFiles = storage.files(EQUIPMENT_FILES_BUCKET)
   const { disk } = deps
+  const bitrixIm = deps.bitrixIm ?? createMockBitrixIm()
+
+  const notifier: TransferNotifier = createTransferNotifier({
+    im: bitrixIm,
+    debounceMs: deps.transferNotify?.debounceMs,
+    setTimeoutFn: deps.transferNotify?.setTimeoutFn,
+    clearTimeoutFn: deps.transferNotify?.clearTimeoutFn,
+    publicUrl: deps.publicUrl,
+    userRecipient(userId) {
+      const user = deps.users().find((u) => u.id === userId && u.active && u.bitrixUserId)
+      return user?.bitrixUserId
+        ? { userId: user.id, bitrixUserId: user.bitrixUserId, fullName: user.fullName }
+        : null
+    },
+    warehouseRecipients(warehouseId) {
+      const warehouse = state.warehouses.find((w) => w.id === warehouseId)
+      return warehouseKeepersWithBitrix(warehouse, deps.users())
+    },
+    pendingEquipmentIds(transferIds) {
+      const wanted = new Set(transferIds)
+      const ids = new Set<string>()
+      for (const transfer of state.transfers) {
+        if (!wanted.has(transfer.id) || transfer.status !== 'PENDING' || !transfer.equipmentId) continue
+        ids.add(transfer.equipmentId)
+      }
+      return [...ids]
+    },
+    repairDigestItems(repairWarehouseId, equipmentIds) {
+      const wanted = new Set(equipmentIds)
+      return state.items
+        .filter(
+          (i) =>
+            wanted.has(i.id) &&
+            i.ownerType === 'WAREHOUSE' &&
+            i.ownerWarehouseId === repairWarehouseId,
+        )
+        .map((i) => ({ equipmentId: i.id, name: assetDisplayName(i), shortId: shortEquipmentId(i) }))
+    },
+  })
 
   /** Active users: possible owners, recipients and keepers. */
   function people(): EquipmentPerson[] {
@@ -230,9 +297,58 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
     const lot = findLot(item)
     if (!lot || isFillBlocked(item)) return item
     lot.quantity += item.quantity
+    if (!lot.repairArrivedAt && item.repairArrivedAt) lot.repairArrivedAt = item.repairArrivedAt
     touch(lot)
+    for (const remark of state.remarks) {
+      if (remark.equipmentId === item.id) remark.equipmentId = lot.id
+    }
+    state.history = state.history.map((entry) =>
+      entry.equipmentId === item.id ? { ...entry, equipmentId: lot.id } : entry,
+    )
     state.items = state.items.filter((i) => i.id !== item.id)
     return lot
+  }
+
+  function markArrivedAtRepair(item: EquipmentItem) {
+    item.condition = 'IN_REPAIR'
+    item.repairArrivedAt = nowIso()
+  }
+
+  function clearRepairFields(item: EquipmentItem) {
+    item.condition = 'OK'
+    item.conditionNote = null
+    item.repairArrivedAt = null
+  }
+
+  function notifyTransfer(transfer: Transfer, item: EquipmentItem, target: Target, a: EquipmentAuth) {
+    if (isRepairTarget(target)) {
+      const repair = repairWarehouse()
+      if (!repair) return
+      notifier.enqueue({
+        kind: 'REPAIR',
+        actorUserId: a.user.id,
+        actorName: a.user.fullName,
+        repairWarehouseId: repair.id,
+        repairWarehouseName: repair.name,
+        transferId: transfer.id,
+        equipmentId: item.id,
+        equipmentName: assetDisplayName(item),
+        shortId: shortEquipmentId(item),
+      })
+      return
+    }
+    if (transfer.status !== 'PENDING') return
+    notifier.enqueue({
+      kind: 'PENDING',
+      actorUserId: a.user.id,
+      actorName: a.user.fullName,
+      toOwnerType: target.ownerType,
+      toUserId: target.userId,
+      toWarehouseId: target.warehouseId,
+      toLabel: transfer.toLabel,
+      transferId: transfer.id,
+      equipmentId: item.id,
+    })
   }
 
   function applyOwnership(item: EquipmentItem, target: Target, qty: number): EquipmentItem {
@@ -294,13 +410,17 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
     const target: Target = { ownerType: 'WAREHOUSE', userId: null, warehouseId: repair.id }
     const transfer = recordTransfer(item, target, item.quantity, 'COMPLETED', a)
     const moved = applyOwnership(item, target, item.quantity)
+    markArrivedAtRepair(moved)
     log(moved, 'MOVED_TO_REPAIR', a, `${transfer.fromLabel} → ${repair.name}`)
-    return mergeIntoLot(moved)
+    const merged = mergeIntoLot(moved)
+    notifyTransfer(transfer, merged, target, a)
+    return merged
   }
 
   function transferOne(a: EquipmentAuth, item: EquipmentItem, target: Target, requested: number): Transfer {
-    if (!canTransferItem(a, item, state.transfers)) {
+    if (!canTransferItem(a, item, state.transfers, state.warehouses)) {
       if (isFillBlocked(item)) forbidden('Сначала исправьте карточку по замечанию')
+      if (!canLeaveRepairWarehouse(item, state.warehouses)) forbidden(REPAIR_LEAVE_BLOCK_MESSAGE)
       forbidden('Передача недоступна')
     }
     const sameOwner =
@@ -316,9 +436,10 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
       if (item.category === 'CARD') badRequest('Карты не отправляют в ремонт')
       const transfer = recordTransfer(item, target, qty, 'COMPLETED', a)
       const moved = applyOwnership(item, target, qty)
-      moved.condition = 'IN_REPAIR'
+      markArrivedAtRepair(moved)
       log(moved, 'TRANSFER_COMPLETED', a, `${transfer.fromLabel} → ${transfer.toLabel}, ${qty} шт.`)
-      mergeIntoLot(moved)
+      const merged = mergeIntoLot(moved)
+      notifyTransfer(transfer, merged, target, a)
       return transfer
     }
 
@@ -326,6 +447,7 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
     item.pendingTransferId = transfer.id
     touch(item)
     log(item, 'TRANSFER_CREATED', a, `${transfer.fromLabel} → ${transfer.toLabel}, ${qty} шт.`)
+    notifyTransfer(transfer, item, target, a)
     return transfer
   }
 
@@ -411,6 +533,7 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
         pendingTransferId: null,
         fillStatus: 'OK',
         fillComment: null,
+        repairArrivedAt: null,
         createdAt: now,
         updatedAt: now,
       }
@@ -466,6 +589,7 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
         if (fileId) await disk.trash(fileId)
         legacyFiles.delete(doc.id)
       }
+      state.remarks = state.remarks.filter((r) => r.equipmentId !== item.id)
       state.items = state.items.filter((i) => i.id !== item.id)
     },
 
@@ -474,16 +598,32 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
       const item = visibleItem(a, id)
       if (!(condition in CONDITION_LABEL)) badRequest('Неизвестное состояние')
       if (!canChangeCondition(a, item, state.transfers)) forbidden('Недостаточно прав для смены состояния')
-      const note = normalizeConditionNote(condition, rawNote)
+      const onRepair = isOnRepairWarehouse(item, state.warehouses)
+      if (!isAllowedConditionFor(condition, item, state.warehouses)) {
+        if (condition === 'REPAIRED') badRequest('Состояние «Отремонтировано» доступно только на базе «Ремонт»')
+        badRequest('На базе «Ремонт» доступны только состояния «В ремонте» и «Отремонтировано»')
+      }
+      const requireNote = !(onRepair && (condition === 'IN_REPAIR' || condition === 'REPAIRED'))
+      const note = normalizeConditionNote(condition, rawNote, { requireNote })
       if ('error' in note) badRequest(note.error)
       const previous = item.condition
+      const alreadyOnRepair = onRepair
       item.condition = condition
-      item.conditionNote = note.note
+      if (condition === 'OK') {
+        item.conditionNote = null
+      } else if (rawNote !== undefined || requireNote) {
+        item.conditionNote = note.note
+      }
       touch(item)
-      const suffix = note.note ? `. ${note.note}` : ''
+      const suffix = item.conditionNote ? `. ${item.conditionNote}` : ''
       log(item, 'CONDITION_CHANGED', a, `${CONDITION_LABEL[previous]} → ${CONDITION_LABEL[condition]}${suffix}`)
-      const result = condition === 'IN_REPAIR' ? moveToRepair(item, a) : mergeIntoLot(item)
-      return sanitized(a, result)
+      if (condition === 'IN_REPAIR' && !alreadyOnRepair) {
+        return sanitized(a, moveToRepair(item, a))
+      }
+      if (alreadyOnRepair && condition === 'IN_REPAIR' && !item.repairArrivedAt) {
+        item.repairArrivedAt = nowIso()
+      }
+      return sanitized(a, mergeIntoLot(item))
     },
 
     createTransfer(actor: EquipmentActor, draft: Partial<TransferDraft>): Transfer {
@@ -518,6 +658,7 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
       if (!canAcceptTransfer(a, item, state.transfers)) forbidden('Принять может только получатель')
       const pending = pendingTransfer(item, state.transfers)
       if (!pending) badRequest('Нет ожидающей передачи')
+      const leavingRepair = isOnRepairWarehouse(item, state.warehouses)
       pending.status = 'COMPLETED'
       const target: Target = {
         ownerType: pending.toOwnerType,
@@ -526,6 +667,8 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
       }
       item.pendingTransferId = null
       const moved = applyOwnership(item, target, Math.min(pending.quantity, item.quantity))
+      if (leavingRepair && !isRepairTarget(target)) clearRepairFields(moved)
+      if (isRepairTarget(target)) markArrivedAtRepair(moved)
       log(moved, 'TRANSFER_ACCEPTED', a, `${pending.fromLabel} → ${pending.toLabel}, ${pending.quantity} шт.`)
       return sanitized(a, mergeIntoLot(moved))
     },
@@ -570,6 +713,69 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
     history(actor: EquipmentActor, id: string): EquipmentHistoryEntry[] {
       const item = visibleItem(auth(actor), id)
       return structuredClone(state.history.filter((h) => h.equipmentId === item.id))
+    },
+
+    listRemarks(actor: EquipmentActor, id: string): EquipmentRemark[] {
+      const item = visibleItem(auth(actor), id)
+      // Newest first: creates unshift; stable secondary key when timestamps collide.
+      return structuredClone(
+        state.remarks
+          .filter((r) => r.equipmentId === item.id)
+          .sort(
+            (a, b) =>
+              b.createdAt.localeCompare(a.createdAt) ||
+              b.updatedAt.localeCompare(a.updatedAt) ||
+              state.remarks.indexOf(a) - state.remarks.indexOf(b),
+          ),
+      )
+    },
+
+    createRemark(actor: EquipmentActor, id: string, rawText: unknown): EquipmentRemark {
+      const a = auth(actor)
+      const item = visibleItem(a, id)
+      if (!canCreateRemark(a, item, state.transfers)) {
+        if (isPendingAccept(item, state.transfers)) conflict('Позиция ожидает принятия — примечания недоступны')
+        forbidden('Недостаточно прав для примечания')
+      }
+      const parsed = normalizeRemarkText(rawText)
+      if ('error' in parsed) badRequest(parsed.error)
+      const now = nowIso()
+      const remark: EquipmentRemark = {
+        id: uid('rm'),
+        equipmentId: item.id,
+        text: parsed.text,
+        authorUserId: a.user.id,
+        authorName: a.user.fullName,
+        createdAt: now,
+        updatedAt: now,
+      }
+      state.remarks.unshift(remark)
+      log(item, 'REMARK_ADDED', a, remarkHistorySnippet(parsed.text))
+      return structuredClone(remark)
+    },
+
+    updateRemark(actor: EquipmentActor, id: string, remarkId: string, rawText: unknown): EquipmentRemark {
+      const a = auth(actor)
+      const item = visibleItem(a, id)
+      if (isPendingAccept(item, state.transfers)) conflict('Позиция ожидает принятия — примечания недоступны')
+      const remark = state.remarks.find((r) => r.id === remarkId && r.equipmentId === item.id) ?? notFound('Примечание не найдено')
+      if (!canManageRemark(a, remark)) forbidden('Можно изменять только своё примечание')
+      const parsed = normalizeRemarkText(rawText)
+      if ('error' in parsed) badRequest(parsed.error)
+      remark.text = parsed.text
+      remark.updatedAt = nowIso()
+      log(item, 'REMARK_UPDATED', a, remarkHistorySnippet(parsed.text))
+      return structuredClone(remark)
+    },
+
+    removeRemark(actor: EquipmentActor, id: string, remarkId: string): void {
+      const a = auth(actor)
+      const item = visibleItem(a, id)
+      if (isPendingAccept(item, state.transfers)) conflict('Позиция ожидает принятия — примечания недоступны')
+      const remark = state.remarks.find((r) => r.id === remarkId && r.equipmentId === item.id) ?? notFound('Примечание не найдено')
+      if (!canManageRemark(a, remark)) forbidden('Можно удалять только своё примечание')
+      state.remarks = state.remarks.filter((r) => r.id !== remark.id)
+      log(item, 'REMARK_REMOVED', a, remarkHistorySnippet(remark.text))
     },
 
     async addDocument(actor: EquipmentActor, id: string, meta: DocumentUpload, file: StoredFile): Promise<EquipmentItem> {
@@ -720,6 +926,11 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
         exportedAt: nowIso(),
       }
     },
+
+    /** Test / shutdown: drop in-memory Bitrix digest timers. */
+    disposeTransferNotify() {
+      notifier.dispose()
+    },
   }
 
   return persisted(
@@ -740,6 +951,9 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
       'createWarehouse',
       'updateWarehouse',
       'removeWarehouse',
+      'createRemark',
+      'updateRemark',
+      'removeRemark',
     ],
     () => snapshot.save(state),
   )

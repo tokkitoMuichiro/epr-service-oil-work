@@ -37,6 +37,7 @@ export function createFakeBitrix() {
   const tokens = new Map<string, string>()
   const bitrixTasks = new Map<string, { id: string; title: string; status: string }>()
   const comments: { taskId: string; message: string }[] = []
+  const notifies: { to: string; message: string; type: string }[] = []
   objects.set(COMMON_ROOT, { ID: COMMON_ROOT, NAME: 'Общий диск', TYPE: 'folder', PARENT_ID: '', DELETED_TYPE: '0' })
 
   function add(parentId: string, name: string, type: FakeObject['TYPE'], content?: Buffer): FakeObject {
@@ -149,6 +150,14 @@ export function createFakeBitrix() {
         comments.push({ taskId, message: String(params.FIELDS?.POST_MESSAGE ?? '') })
         return true
       }
+      case 'im.notify': {
+        notifies.push({
+          to: String(params.USER_ID ?? params.TO_USER_ID ?? params.to ?? ''),
+          message: String(params.MESSAGE ?? params.message ?? ''),
+          type: String(params.TYPE ?? params.type ?? 'SYSTEM'),
+        })
+        return true
+      }
       default:
         throw new Error(`Fake Bitrix: unknown method ${method}`)
     }
@@ -219,5 +228,6 @@ export function createFakeBitrix() {
     },
     comments,
     bitrixTasks,
+    notifies,
   }
 }

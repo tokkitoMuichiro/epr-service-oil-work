@@ -4,10 +4,12 @@ import type { EquipmentItem, EquipmentPerson, Transfer } from './equipment.js'
 import {
   EQUIPMENT_NEEDS_FIX_NOTIFICATION_ID,
   EQUIPMENT_PENDING_REVIEW_NOTIFICATION_ID,
+  EQUIPMENT_REPAIR_STALE_NOTIFICATION_ID,
   NOTIFICATION_TYPE,
   buildEquipmentNotifications,
   equipmentIncomingNotificationId,
 } from './notifications.js'
+import type { Warehouse } from './equipment.js'
 
 const master: EquipmentPerson = { id: 'u-master', fullName: 'Мастер', role: 'master', warehouseIds: [] }
 const keeper: EquipmentPerson = { id: 'u-keeper', fullName: 'Кладовщик', role: 'storekeeper', warehouseIds: ['wh-1'] }
@@ -28,6 +30,7 @@ function item(patch: Partial<EquipmentItem> = {}): EquipmentItem {
     ownerUserId: 'u-other',
     ownerWarehouseId: null,
     fillStatus: 'OK',
+    repairArrivedAt: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...patch,
@@ -212,6 +215,72 @@ describe('buildEquipmentNotifications', () => {
         transfers: [],
       }),
       [],
+    )
+  })
+
+  it('emits repair_stale only for repair keepers and IN_REPAIR older than 7 days', () => {
+    const warehouses: Warehouse[] = [
+      {
+        id: 'wh-repair',
+        name: 'Ремонт',
+        slug: 'repair',
+        isSystem: true,
+        keeperIds: ['u-keeper'],
+      },
+    ]
+    const arrived = '2026-01-01T00:00:00.000Z'
+    const stale = item({
+      id: 'eq-stale',
+      ownerType: 'WAREHOUSE',
+      ownerWarehouseId: 'wh-repair',
+      condition: 'IN_REPAIR',
+      repairArrivedAt: arrived,
+    })
+    const fresh = item({
+      id: 'eq-fresh',
+      ownerType: 'WAREHOUSE',
+      ownerWarehouseId: 'wh-repair',
+      condition: 'IN_REPAIR',
+      repairArrivedAt: '2026-01-05T00:00:00.000Z',
+    })
+    const repaired = item({
+      id: 'eq-done',
+      ownerType: 'WAREHOUSE',
+      ownerWarehouseId: 'wh-repair',
+      condition: 'REPAIRED',
+      repairArrivedAt: arrived,
+    })
+    const now = Date.parse(arrived) + 8 * 24 * 60 * 60 * 1000
+    const forKeeper = buildEquipmentNotifications(
+      {
+        persona: { ...keeper, warehouseIds: ['wh-repair'] },
+        permissions: ['view_own', 'view_all', 'edit_condition'],
+        items: [stale, fresh, repaired],
+        transfers: [],
+        warehouses,
+      },
+      now,
+    )
+    const staleNotes = forKeeper.filter((n) => n.type === NOTIFICATION_TYPE.EQUIPMENT_REPAIR_STALE)
+    assert.equal(staleNotes.length, 1)
+    assert.equal(staleNotes[0]?.id, EQUIPMENT_REPAIR_STALE_NOTIFICATION_ID)
+    assert.equal(staleNotes[0]?.title, 'В ремонте дольше 7 дней: 1 позиция')
+    assert.equal(staleNotes[0]?.deepLink, '/equipment/warehouses/wh-repair')
+    assert.deepEqual(staleNotes[0]?.entityIds, ['eq-stale'])
+
+    const forAdmin = buildEquipmentNotifications(
+      {
+        persona: admin,
+        permissions: ['view_all', 'edit_all'],
+        items: [stale],
+        transfers: [],
+        warehouses,
+      },
+      now,
+    )
+    assert.equal(
+      forAdmin.filter((n) => n.type === NOTIFICATION_TYPE.EQUIPMENT_REPAIR_STALE).length,
+      0,
     )
   })
 })

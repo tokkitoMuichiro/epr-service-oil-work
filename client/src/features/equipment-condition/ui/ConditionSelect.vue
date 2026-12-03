@@ -2,11 +2,12 @@
 import { computed, ref } from 'vue'
 import {
   CONDITION_LABEL,
-  CONDITION_OPTIONS,
   ConditionBadge,
   canChangeCondition,
   conditionNeedsNote,
+  conditionOptionsFor,
   conditionTone,
+  isOnRepairWarehouse,
   useEquipmentStore,
   type EquipmentCondition,
   type EquipmentItem,
@@ -24,14 +25,25 @@ const isSubmitted = ref(false)
 const { isDirty } = useDialogDirty(() => note.value, () => Boolean(pending.value))
 
 const isEditable = computed(() => canChangeCondition(store.auth, props.item, store.transfers))
+const options = computed(() => {
+  const list = conditionOptionsFor(props.item, store.warehouses)
+  if (list.some((opt) => opt.value === props.item.condition)) return list
+  return [...list, { value: props.item.condition, label: CONDITION_LABEL[props.item.condition] }]
+})
 const noteError = computed(() => (note.value.trim().length < 3 ? 'Опишите, что случилось (минимум 3 символа)' : ''))
+const movesToRepair = computed(() => {
+  if (pending.value !== 'IN_REPAIR') return false
+  return !isOnRepairWarehouse(props.item, store.warehouses)
+})
 
 async function onChange(event: Event) {
   const select = event.target as HTMLSelectElement
   const next = select.value as EquipmentCondition
   select.value = props.item.condition
   if (next === props.item.condition) return
-  if (conditionNeedsNote(next)) {
+  // On «Ремонт» keepers toggle IN_REPAIR ↔ REPAIRED without a mandatory note (TZ Feature 4).
+  const needsNote = conditionNeedsNote(next) && !isOnRepairWarehouse(props.item, store.warehouses)
+  if (needsNote) {
     store.clearActionError()
     pending.value = next
     note.value = ''
@@ -59,7 +71,7 @@ async function confirm() {
     @click.stop
     @change="onChange"
   >
-    <option v-for="opt in CONDITION_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+    <option v-for="opt in options" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
   </select>
   <ConditionBadge v-else :condition="item.condition" />
 
@@ -68,7 +80,9 @@ async function confirm() {
       <p class="ui-form__note">
         <strong>{{ item.name }}</strong>: {{ CONDITION_LABEL[item.condition] }} → {{ CONDITION_LABEL[pending] }}
       </p>
-      <p v-if="pending === 'IN_REPAIR'" class="ui-form__note">Позиция будет перенесена на базу «Ремонт».</p>
+      <p v-if="movesToRepair" class="ui-form__note">
+        Позиция будет перенесена на базу «{{ store.repairWarehouse?.name || 'Ремонт' }}».
+      </p>
       <label>
         <span>Что случилось</span>
         <textarea v-model="note" rows="3" placeholder="Например: не запускается двигатель" />

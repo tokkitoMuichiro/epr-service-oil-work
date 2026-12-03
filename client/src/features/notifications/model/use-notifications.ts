@@ -179,6 +179,7 @@ function subscribe() {
         permissions: equipment.permissions,
         items: equipment.items,
         transfers: equipment.transfers,
+        warehouses: equipment.warehouses,
       }),
     ]
   })

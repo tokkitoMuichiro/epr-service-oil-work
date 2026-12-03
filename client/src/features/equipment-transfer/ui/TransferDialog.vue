@@ -167,6 +167,9 @@ async function save() {
           Позиция останется у отправителя со статусом «Ждёт принятия», пока получатель не подтвердит.
         </template>
       </p>
+      <p class="ui-form__note">
+        Получателям уйдёт одно уведомление в Битрикс с небольшой задержкой, если передач несколько подряд.
+      </p>
 
       <p v-if="error" class="ui-form__hint">{{ error }}</p>
       <p v-else-if="store.actionError" class="ui-form__hint" role="alert">{{ store.actionError }}</p>

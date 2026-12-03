@@ -1,8 +1,12 @@
 import {
+  REPAIR_STALE_MS,
+  REPAIR_WAREHOUSE_SLUG,
   assetDisplayName,
   authFor,
   canConfirmFill,
+  findRepairWarehouse,
   isIncomingFor,
+  isRepairStale,
   ownsItem,
   pendingTransfer,
   positionsLabel,
@@ -10,6 +14,7 @@ import {
   type EquipmentItem,
   type EquipmentState,
   type Transfer,
+  type Warehouse,
 } from './equipment.js'
 
 /** Visual tone for inbox rows and toasts (maps to `--status-*` on the client). */
@@ -17,13 +22,15 @@ export type NotificationTone = 'warn' | 'bad' | 'info' | 'ok' | 'neutral'
 
 /**
  * Stable type ids for the notification catalogue.
- * R1 builders emit only the three equipment types; the rest are reserved for R2+.
+ * R1 builders emit equipment.incoming / needs_fix / pending_review / repair_stale;
+ * the rest are reserved for R2+.
  */
 export type NotificationTypeId =
   | 'equipment.incoming'
   | 'equipment.needs_fix'
   | 'equipment.pending_review'
   | 'equipment.needs_repair'
+  | 'equipment.repair_stale'
   | 'personnel.doc_expired'
   | 'personnel.doc_expiring'
   | 'training.failed'
@@ -36,17 +43,19 @@ export type NotificationTypeId =
   | 'contracts.event_finish'
   | 'settings.inactive_bitrix_users'
 
-/** Types that `buildEquipmentNotifications` may emit in release 1. */
+/** Types that `buildEquipmentNotifications` may emit in the current release. */
 export type Release1NotificationTypeId =
   | 'equipment.incoming'
   | 'equipment.needs_fix'
   | 'equipment.pending_review'
+  | 'equipment.repair_stale'
 
 export const NOTIFICATION_TYPE = {
   EQUIPMENT_INCOMING: 'equipment.incoming',
   EQUIPMENT_NEEDS_FIX: 'equipment.needs_fix',
   EQUIPMENT_PENDING_REVIEW: 'equipment.pending_review',
   EQUIPMENT_NEEDS_REPAIR: 'equipment.needs_repair',
+  EQUIPMENT_REPAIR_STALE: 'equipment.repair_stale',
   PERSONNEL_DOC_EXPIRED: 'personnel.doc_expired',
   PERSONNEL_DOC_EXPIRING: 'personnel.doc_expiring',
   TRAINING_FAILED: 'training.failed',
@@ -64,6 +73,7 @@ export const RELEASE_1_NOTIFICATION_TYPES = [
   NOTIFICATION_TYPE.EQUIPMENT_INCOMING,
   NOTIFICATION_TYPE.EQUIPMENT_NEEDS_FIX,
   NOTIFICATION_TYPE.EQUIPMENT_PENDING_REVIEW,
+  NOTIFICATION_TYPE.EQUIPMENT_REPAIR_STALE,
 ] as const satisfies readonly Release1NotificationTypeId[]
 
 export interface NotificationTypeMeta {
@@ -71,11 +81,12 @@ export interface NotificationTypeMeta {
   tone: NotificationTone
 }
 
-/** Priority (lower = higher) and tone for R1 types. */
+/** Priority (lower = higher) and tone for builder-emitted types. */
 export const NOTIFICATION_TYPE_META = {
   'equipment.incoming': { priority: 1, tone: 'warn' },
   'equipment.needs_fix': { priority: 2, tone: 'bad' },
   'equipment.pending_review': { priority: 3, tone: 'info' },
+  'equipment.repair_stale': { priority: 2, tone: 'warn' },
 } as const satisfies Record<Release1NotificationTypeId, NotificationTypeMeta>
 
 export interface NotificationItem {
@@ -95,7 +106,10 @@ export interface NotificationItem {
   entityIds: string[]
 }
 
-export type EquipmentNotificationSource = Pick<EquipmentState, 'persona' | 'permissions' | 'items' | 'transfers'>
+export type EquipmentNotificationSource = Pick<EquipmentState, 'persona' | 'permissions' | 'items' | 'transfers'> & {
+  /** Required for `equipment.repair_stale`; omitted → no stale summary. */
+  warehouses?: Warehouse[]
+}
 
 /** Stable id for one incoming transfer notification (keyed by position). */
 export function equipmentIncomingNotificationId(itemId: string) {
@@ -105,6 +119,7 @@ export function equipmentIncomingNotificationId(itemId: string) {
 /** Stable summary ids — composition of N does not change the id (R1 unread rule). */
 export const EQUIPMENT_NEEDS_FIX_NOTIFICATION_ID = NOTIFICATION_TYPE.EQUIPMENT_NEEDS_FIX
 export const EQUIPMENT_PENDING_REVIEW_NOTIFICATION_ID = NOTIFICATION_TYPE.EQUIPMENT_PENDING_REVIEW
+export const EQUIPMENT_REPAIR_STALE_NOTIFICATION_ID = NOTIFICATION_TYPE.EQUIPMENT_REPAIR_STALE
 
 function isSafePathId(id: string): boolean {
   return /^[\w-]+$/.test(id)
@@ -181,16 +196,64 @@ function buildPendingReviewNotification(auth: EquipmentAuth, items: EquipmentIte
   }
 }
 
+function buildRepairStaleNotification(
+  auth: EquipmentAuth,
+  items: EquipmentItem[],
+  transfers: Transfer[],
+  warehouses: Warehouse[],
+  nowMs: number,
+): NotificationItem | null {
+  const repair = findRepairWarehouse(warehouses) ?? warehouses.find((w) => w.slug === REPAIR_WAREHOUSE_SLUG)
+  if (!repair || !repair.keeperIds.includes(auth.user.id)) return null
+
+  const stale = items.filter(
+    (item) =>
+      item.ownerType === 'WAREHOUSE' &&
+      item.ownerWarehouseId === repair.id &&
+      item.condition === 'IN_REPAIR' &&
+      isRepairStale(item, transfers, nowMs, REPAIR_STALE_MS),
+  )
+  if (!stale.length) return null
+
+  const earliest = stale.reduce((min, item) => {
+    const since = item.repairArrivedAt ?? item.updatedAt
+    return since < min ? since : min
+  }, stale[0]?.repairArrivedAt ?? stale[0]?.updatedAt ?? '')
+
+  const meta = NOTIFICATION_TYPE_META['equipment.repair_stale']
+  return {
+    id: EQUIPMENT_REPAIR_STALE_NOTIFICATION_ID,
+    type: NOTIFICATION_TYPE.EQUIPMENT_REPAIR_STALE,
+    title: `В ремонте дольше 7 дней: ${positionsLabel(stale.length)}`,
+    body: 'Проверьте склад «Ремонт» — позиции слишком долго в статусе «В ремонте».',
+    tone: meta.tone,
+    priority: meta.priority,
+    deepLink: isSafePathId(repair.id) ? `/equipment/warehouses/${repair.id}` : '/equipment',
+    createdAt: earliest,
+    entityIds: stale.map((item) => item.id),
+  }
+}
+
 /**
- * Builds the R1 inbox from equipment state already loaded by the client
+ * Builds the inbox from equipment state already loaded by the client
  * (`GET /equipment/state`). Visibility mirrors EquipmentAlerts / overview counters.
  */
-export function buildEquipmentNotifications(state: EquipmentNotificationSource): NotificationItem[] {
+export function buildEquipmentNotifications(
+  state: EquipmentNotificationSource,
+  nowMs: number = Date.now(),
+): NotificationItem[] {
   const auth = authFor(state.persona, state.permissions)
+  const warehouses = state.warehouses ?? []
   const incoming = buildIncomingNotifications(auth, state.items, state.transfers)
   const needsFix = buildNeedsFixNotification(auth, state.items)
   const pendingReview = buildPendingReviewNotification(auth, state.items)
-  const list = [...incoming, ...(needsFix ? [needsFix] : []), ...(pendingReview ? [pendingReview] : [])]
+  const repairStale = buildRepairStaleNotification(auth, state.items, state.transfers, warehouses, nowMs)
+  const list = [
+    ...incoming,
+    ...(needsFix ? [needsFix] : []),
+    ...(pendingReview ? [pendingReview] : []),
+    ...(repairStale ? [repairStale] : []),
+  ]
   return list.sort(
     (a, b) => a.priority - b.priority || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
   )

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  CONDITION_LABEL,
+  REPAIR_WAREHOUSE_CONDITION_OPTIONS,
   ROLE_PERMISSIONS,
   authFor,
   canAcceptTransfer,
@@ -10,23 +12,31 @@ import {
   canConfirmFill,
   canCreate,
   canCreateFor,
+  canCreateRemark,
   canDeleteItem,
   canEditDocuments,
   canEditItem,
   canExport,
   canFlagFill,
+  canLeaveRepairWarehouse,
+  canManageRemark,
   canSeeFillComment,
   canStockWarehouse,
   canTransferItem,
   canViewAllList,
+  conditionOptionsFor,
+  conditionTone,
   identityLabel,
+  isAllowedConditionFor,
   isOnOrIncomingToWarehouse,
+  isRepairStale,
   isValidPlate,
   matchesEquipmentQuery,
   mergeEquipmentPatch,
   normalizeConditionNote,
   normalizeEquipmentFields,
   normalizePlate,
+  normalizeRemarkText,
   ownerLabel,
   positionsLabel,
   repairOrigin,
@@ -65,6 +75,7 @@ function item(patch: Partial<EquipmentItem> = {}): EquipmentItem {
     ownerUserId: 'u-master',
     ownerWarehouseId: null,
     fillStatus: 'OK',
+    repairArrivedAt: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...patch,
@@ -327,5 +338,100 @@ describe('equipment lists', () => {
     assert.equal(positionsLabel(3), '3 позиции')
     assert.equal(positionsLabel(12), '12 позиций')
     assert.equal(positionsLabel(21), '21 позиция')
+  })
+})
+
+describe('equipment remarks and repair states', () => {
+  const warehouses: Warehouse[] = [
+    { id: 'wh-north', name: 'База Север', slug: 'north', isSystem: false, keeperIds: ['u-keeper'] },
+    { id: 'wh-repair', name: 'Ремонт', slug: 'repair', isSystem: true, keeperIds: ['u-keeper'] },
+  ]
+
+  it('validates remark text length', () => {
+    const empty = normalizeRemarkText('  ')
+    assert.ok('error' in empty)
+    assert.match(empty.error, /текст/i)
+    const ok = normalizeRemarkText('ок')
+    assert.ok('text' in ok)
+    assert.equal(ok.text, 'ок')
+    const long = normalizeRemarkText('x'.repeat(501))
+    assert.ok('error' in long)
+    assert.match(long.error, /500/)
+  })
+
+  it('allows remark create for editors and manage for author or privileged', () => {
+    const owned = item({ ownerUserId: 'u-master' })
+    assert.equal(canCreateRemark(master, owned, []), true)
+    assert.equal(canCreateRemark(office, owned, []), false)
+    assert.equal(canCreateRemark(master, item({ pendingTransferId: 'tr-1' }), [pending]), false)
+    assert.equal(canManageRemark(master, { authorUserId: 'u-master' }), true)
+    assert.equal(canManageRemark(master, { authorUserId: 'u-other' }), false)
+    assert.equal(canManageRemark(admin, { authorUserId: 'u-other' }), true)
+  })
+
+  it('labels REPAIRED and exposes only repair conditions on the repair base', () => {
+    assert.equal(CONDITION_LABEL.REPAIRED, 'Отремонтировано')
+    assert.equal(conditionTone('REPAIRED'), 'ok')
+    assert.deepEqual(
+      normalizeConditionNote('REPAIRED', ''),
+      { note: null },
+    )
+    const onRepair = item({
+      ownerType: 'WAREHOUSE',
+      ownerUserId: null,
+      ownerWarehouseId: 'wh-repair',
+      condition: 'IN_REPAIR',
+      repairArrivedAt: '2026-01-01T00:00:00.000Z',
+    })
+    assert.deepEqual(
+      conditionOptionsFor(onRepair, warehouses).map((o) => o.value),
+      REPAIR_WAREHOUSE_CONDITION_OPTIONS.map((o) => o.value),
+    )
+    assert.equal(isAllowedConditionFor('REPAIRED', onRepair, warehouses), true)
+    assert.equal(isAllowedConditionFor('OK', onRepair, warehouses), false)
+    assert.equal(isAllowedConditionFor('REPAIRED', item(), warehouses), false)
+    assert.match(validateEquipmentDraft({
+      name: 'Насос',
+      type: 'SERIAL',
+      factoryNumber: 'N',
+      quantity: 1,
+      condition: 'REPAIRED',
+      ownerType: 'USER',
+      ownerUserId: 'u-master',
+    }) ?? '', /Ремонт/)
+  })
+
+  it('blocks leaving the repair warehouse until REPAIRED', () => {
+    const inRepair = item({
+      ownerType: 'WAREHOUSE',
+      ownerUserId: null,
+      ownerWarehouseId: 'wh-repair',
+      condition: 'IN_REPAIR',
+      repairArrivedAt: '2026-01-01T00:00:00.000Z',
+    })
+    const repaired = { ...inRepair, condition: 'REPAIRED' as const }
+    const repairKeeper = authFor(
+      { id: 'u-keeper', fullName: 'Кладовщик', role: 'storekeeper', warehouseIds: ['wh-north', 'wh-repair'] },
+      ROLE_PERMISSIONS.storekeeper,
+    )
+    assert.equal(canLeaveRepairWarehouse(inRepair, warehouses), false)
+    assert.equal(canLeaveRepairWarehouse(repaired, warehouses), true)
+    assert.equal(canTransferItem(repairKeeper, inRepair, [], warehouses), false)
+    assert.equal(canTransferItem(repairKeeper, repaired, [], warehouses), true)
+  })
+
+  it('detects repair stale after 7 days of IN_REPAIR', () => {
+    const arrived = '2026-01-01T00:00:00.000Z'
+    const staleItem = item({
+      ownerType: 'WAREHOUSE',
+      ownerWarehouseId: 'wh-repair',
+      condition: 'IN_REPAIR',
+      repairArrivedAt: arrived,
+    })
+    const sixDays = Date.parse(arrived) + 6 * 24 * 60 * 60 * 1000
+    const sevenDays = Date.parse(arrived) + 7 * 24 * 60 * 60 * 1000
+    assert.equal(isRepairStale(staleItem, [], sixDays), false)
+    assert.equal(isRepairStale(staleItem, [], sevenDays), true)
+    assert.equal(isRepairStale({ ...staleItem, condition: 'REPAIRED' }, [], sevenDays), false)
   })
 })
