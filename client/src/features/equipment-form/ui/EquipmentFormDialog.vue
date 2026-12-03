@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import {
   CARD_KIND_OPTIONS,
-  CONDITION_OPTIONS,
+  DEFAULT_CONDITION_OPTIONS,
   EQUIPMENT_DOCUMENT_MAX_BYTES,
   TYPE_LABEL,
   VEHICLE_KIND_OPTIONS,
@@ -254,7 +254,7 @@ async function save() {
         <label v-if="!isCard">
           <span>Состояние</span>
           <select v-model="form.condition">
-            <option v-for="opt in CONDITION_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            <option v-for="opt in DEFAULT_CONDITION_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
         </label>
         <label v-if="!isCard && conditionNeedsNote(form.condition)">

@@ -19,6 +19,7 @@ const TITLE_QUALIFICATION: [RegExp, QualificationTypeId][] = [
   [/^Работы на высоте/, 'height'],
   [/^Газоопасные/, 'gas'],
   [/замкнутых пространствах/, 'confined'],
+  [/^Квалификационное удостоверение/, 'qualification_cert'],
 ]
 
 function qualificationFields(title: string, number: string, issuedAt: string) {

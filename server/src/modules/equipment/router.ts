@@ -83,6 +83,25 @@ export function equipmentRouter(service: EquipmentService) {
     res.json({ items: service.history(requestUser(req), param(req, 'id')) })
   })
 
+  router.get('/:id/remarks', (req, res) => {
+    res.json({ items: service.listRemarks(requestUser(req), param(req, 'id')) })
+  })
+
+  router.post('/:id/remarks', (req, res) => {
+    res.status(201).json({ item: service.createRemark(requestUser(req), param(req, 'id'), req.body?.text) })
+  })
+
+  router.patch('/:id/remarks/:remarkId', (req, res) => {
+    res.json({
+      item: service.updateRemark(requestUser(req), param(req, 'id'), param(req, 'remarkId'), req.body?.text),
+    })
+  })
+
+  router.delete('/:id/remarks/:remarkId', (req, res) => {
+    service.removeRemark(requestUser(req), param(req, 'id'), param(req, 'remarkId'))
+    res.status(204).end()
+  })
+
   router.post('/:id/documents', documentBody, async (req, res) => {
     const meta = { fileName: trimmed(req.query.fileName) }
     res.status(201).json({ item: await service.addDocument(requestUser(req), param(req, 'id'), meta, uploadedFile(req)) })

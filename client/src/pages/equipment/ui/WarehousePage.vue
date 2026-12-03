@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useEquipmentRouteName } from '@/shared/lib/equipment-routes'
-import { canStockWarehouse, useEquipmentStore } from '@/entities/equipment'
+import { REPAIR_STALE_MARKER, canStockWarehouse, useEquipmentStore } from '@/entities/equipment'
 import { EquipmentFormDialog } from '@/features/equipment-form'
 import { shortFullName } from '@shared/person-name'
 import { IconChevron, IconEquipment, UiButton, UiState } from '@/shared/ui'
@@ -43,8 +43,9 @@ const canStock = computed(() => !isRepair.value && canStockWarehouse(store.auth,
           <template v-if="warehouse.address">{{ warehouse.address }} · </template>Кладовщики: {{ keepers }}
         </p>
         <p v-if="isRepair" class="panel__text">
-          Сюда автоматически попадает всё со статусом «В ремонте». В колонке «Отправил в ремонт» видно, кто и откуда
-          отправил позицию. После ремонта смените состояние и передайте позицию дальше.
+          Здесь только два состояния: «В ремонте» и «Отремонтировано». Поступление всегда в «В ремонте»; передать
+          позицию дальше можно только после «Отремонтировано». В колонке владельца видно, кто отправил в ремонт.
+          Позиции дольше 7 дней в ремонте помечаются «{{ REPAIR_STALE_MARKER }}».
         </p>
       </div>
     </div>

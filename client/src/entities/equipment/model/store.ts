@@ -162,6 +162,22 @@ export const useEquipmentStore = defineStore('equipment', () => {
     return equipmentApi.history(id)
   }
 
+  function fetchRemarks(id: string) {
+    return equipmentApi.listRemarks(id)
+  }
+
+  function createRemark(id: string, text: string) {
+    return equipmentApi.createRemark(id, text)
+  }
+
+  function updateRemark(id: string, remarkId: string, text: string) {
+    return equipmentApi.updateRemark(id, remarkId, text)
+  }
+
+  function removeRemark(id: string, remarkId: string) {
+    return equipmentApi.removeRemark(id, remarkId)
+  }
+
   function createItem(draft: EquipmentDraft, files: File[] = []) {
     return mutate(async () => {
       const item = await equipmentApi.create(draft)
@@ -276,6 +292,10 @@ export const useEquipmentStore = defineStore('equipment', () => {
     itemsOfUser,
     itemsOnWarehouse,
     fetchHistory,
+    fetchRemarks,
+    createRemark,
+    updateRemark,
+    removeRemark,
     createItem,
     updateItem,
     removeItem,

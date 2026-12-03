@@ -4,6 +4,7 @@ import {
   type EquipmentDocument,
   type EquipmentHistoryEntry,
   type EquipmentItem,
+  type EquipmentRemark,
   type Transfer,
   type Warehouse,
 } from '../../shared.js'
@@ -36,6 +37,7 @@ export interface EquipmentData {
   items: EquipmentItem[]
   transfers: Transfer[]
   history: EquipmentHistoryEntry[]
+  remarks: EquipmentRemark[]
 }
 
 export function repairWarehouse(): Warehouse {
@@ -50,5 +52,26 @@ export function repairWarehouse(): Warehouse {
 }
 
 export function emptyEquipment(): EquipmentData {
-  return { warehouses: [repairWarehouse()], items: [], transfers: [], history: [] }
+  return { warehouses: [repairWarehouse()], items: [], transfers: [], history: [], remarks: [] }
+}
+
+/** Normalize legacy snapshots: repairArrivedAt, remarks array, repair-warehouse conditions. */
+export function migrateEquipmentData(data: EquipmentData): EquipmentData {
+  if (!Array.isArray(data.remarks)) data.remarks = []
+  const repair = data.warehouses.find((w) => w.slug === REPAIR_WAREHOUSE_SLUG)
+  for (const item of data.items) {
+    if (item.repairArrivedAt === undefined) item.repairArrivedAt = null
+    if (!repair || item.ownerType !== 'WAREHOUSE' || item.ownerWarehouseId !== repair.id) {
+      if (item.condition === 'REPAIRED') {
+        item.condition = 'IN_REPAIR'
+        if (!item.repairArrivedAt) item.repairArrivedAt = item.updatedAt
+      }
+      continue
+    }
+    if (item.condition !== 'IN_REPAIR' && item.condition !== 'REPAIRED') {
+      item.condition = 'IN_REPAIR'
+    }
+    if (!item.repairArrivedAt) item.repairArrivedAt = item.updatedAt
+  }
+  return data
 }

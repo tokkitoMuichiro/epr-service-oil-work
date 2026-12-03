@@ -24,6 +24,7 @@ import { bitrixDirectoryFromConfig, bitrixSsoFromConfig, portalOrigin } from './
 import { createUserRepository } from './modules/auth/repository.js'
 import { createBitrixUserSync } from './modules/auth/sync.js'
 import { authRouter, authenticate, requireSession, usersRouter } from './modules/auth/router.js'
+import { bitrixImFromConfig } from './modules/bitrix-im/index.js'
 import { bitrixTasksFromConfig } from './modules/bitrix-tasks/index.js'
 import { createContractsRepository } from './modules/contracts/repository.js'
 import { contractsRouter } from './modules/contracts/router.js'
@@ -68,6 +69,8 @@ export interface AppOptions {
   disk?: (storage: Storage) => Disk
   /** Overrides Bitrix tasks API (tests). */
   bitrixTasks?: import('./modules/bitrix-tasks/index.js').BitrixTasks
+  /** Overrides Bitrix IM notify (tests). */
+  bitrixIm?: import('./modules/bitrix-im/index.js').BitrixIm
   /** Background check for files deleted on Disk; off when not set. */
   diskSyncMs?: number
   /** Release tag of the running image, shown by `/health`. */
@@ -93,6 +96,7 @@ export function createApp(options: AppOptions = {}) {
   const bitrixSso = bitrixSsoFromConfig(bitrix, options.bitrixFetch)
   const bitrixDirectory = bitrixDirectoryFromConfig(bitrix, options.bitrixFetch)
   const bitrixTasks = options.bitrixTasks ?? bitrixTasksFromConfig(bitrix, options.bitrixFetch)
+  const bitrixIm = options.bitrixIm ?? bitrixImFromConfig(bitrix, options.bitrixFetch)
   const bitrixPortal =
     bitrixSso?.portal ??
     (bitrix.portal?.trim()
@@ -104,6 +108,8 @@ export function createApp(options: AppOptions = {}) {
     disk,
     users: () => users.list(),
     permissionsOf: (role) => access.equipmentPermissionsOf(role),
+    bitrixIm,
+    publicUrl: options.publicUrl ?? null,
   })
   let training: TrainingRepository | null = null
   const personnel = createPersonnelRepository(contracts, storage, {

@@ -29,6 +29,7 @@ describe('qualification catalogue', () => {
   it('labels untyped documents as «Прочее»', () => {
     assert.equal(qualificationLabel(undefined), 'Прочее')
     assert.equal(qualificationLabel('gas'), 'Газоопасные работы')
+    assert.equal(qualificationLabel('qualification_cert'), 'Квалификационное удостоверение')
   })
 
   it('computes default expiry from the validity period', () => {

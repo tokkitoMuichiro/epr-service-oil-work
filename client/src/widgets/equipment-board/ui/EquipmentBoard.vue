@@ -2,19 +2,24 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   CARD_KIND_OPTIONS,
-  CONDITION_OPTIONS,
   ConditionBadge,
+  DEFAULT_CONDITION_OPTIONS,
   DocumentsMark,
+  REPAIR_LEAVE_BLOCK_MESSAGE,
+  REPAIR_STALE_MARKER,
+  REPAIR_WAREHOUSE_CONDITION_OPTIONS,
   VEHICLE_KIND_OPTIONS,
   canAcceptTransfer,
   canCancelPendingTransfer,
   canTransferItem,
   identityLabel,
   isPendingAccept,
+  isRepairStaleRow,
   matchesEquipmentQuery,
   pendingOfferLabel,
   positionsLabel,
   repairOrigin,
+  showRepairTransferHint,
   sortEquipmentBy,
   useEquipmentStore,
   type AssetCategory,
@@ -70,7 +75,7 @@ const isCard = computed(() => props.category === 'CARD')
 const kindOptions = computed(() => {
   if (props.category === 'VEHICLE') return VEHICLE_KIND_OPTIONS
   if (props.category === 'CARD') return CARD_KIND_OPTIONS
-  return CONDITION_OPTIONS
+  return props.showRepairSender ? REPAIR_WAREHOUSE_CONDITION_OPTIONS : DEFAULT_CONDITION_OPTIONS
 })
 
 const kindPlaceholder = computed(() => {
@@ -128,7 +133,9 @@ const pager = useFitPagination(visible, { resetOn })
 const infinite = useInfiniteWindow(visible, { enabled: isMobile, resetOn })
 const pageItems = computed(() => (isMobile.value ? infinite.pageItems : pager.pageItems))
 
-const selectable = computed(() => visible.value.filter((i) => canTransferItem(auth.value, i, transfers.value)))
+const selectable = computed(() =>
+  visible.value.filter((i) => canTransferItem(auth.value, i, transfers.value, store.warehouses)),
+)
 const selectedItems = computed(() => store.items.filter((i) => selectedIds.value.includes(i.id)))
 const isAllSelected = computed(
   () => selectable.value.length > 0 && selectable.value.every((i) => selectedIds.value.includes(i.id)),
@@ -206,8 +213,20 @@ function isSelected(item: EquipmentItem) {
   return selectedIds.value.includes(item.id)
 }
 
+function canTransferRow(item: EquipmentItem) {
+  return canTransferItem(auth.value, item, transfers.value, store.warehouses)
+}
+
+function transferHint(item: EquipmentItem) {
+  return showRepairTransferHint(auth.value, item, transfers.value, store.warehouses)
+}
+
+function staleRow(item: EquipmentItem) {
+  return isRepairStaleRow(item, transfers.value, store.warehouses)
+}
+
 function toggle(item: EquipmentItem) {
-  if (!canTransferItem(auth.value, item, transfers.value)) return
+  if (!canTransferRow(item)) return
   selectedIds.value = isSelected(item)
     ? selectedIds.value.filter((id) => id !== item.id)
     : [...selectedIds.value, item.id]
@@ -334,7 +353,7 @@ function onTransferred() {
                 <input
                   type="checkbox"
                   :checked="isSelected(item)"
-                  :disabled="!canTransferItem(auth, item, transfers)"
+                  :disabled="!canTransferRow(item)"
                   :aria-label="`Выбрать ${item.name}`"
                   @change="toggle(item)"
                 />
@@ -342,6 +361,13 @@ function onTransferred() {
               <span class="cell cell--name">
                 <UiClipText tag="strong" class="name" :text="item.name" />
                 <span class="id-inline mono">{{ idText(item) }}</span>
+                <span
+                  v-if="showRepairSender && staleRow(item)"
+                  class="stale ui-badge ui-badge--warn"
+                  :title="REPAIR_STALE_MARKER"
+                >
+                  {{ REPAIR_STALE_MARKER }}
+                </span>
                 <UiClipText
                   v-if="pendingOfferLabel(item, transfers)"
                   class="pending"
@@ -384,7 +410,8 @@ function onTransferred() {
                   v-else
                   type="button"
                   class="link"
-                  :disabled="!canTransferItem(auth, item, transfers)"
+                  :disabled="!canTransferRow(item)"
+                  :title="transferHint(item) ? REPAIR_LEAVE_BLOCK_MESSAGE : undefined"
                   @click="openTransfer([item])"
                 >
                   Передать
@@ -692,6 +719,14 @@ function onTransferred() {
   color: var(--status-warn-fg);
   font-size: var(--font-size-xs);
   font-weight: 600;
+}
+
+.stale {
+  flex: none;
+  font-size: var(--font-size-2xs);
+  font-weight: 700;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
 .mono {

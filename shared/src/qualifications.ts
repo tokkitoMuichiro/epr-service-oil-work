@@ -15,6 +15,7 @@ export type QualificationTypeId =
   | 'industrial'
   | 'psych'
   | 'environmental'
+  | 'qualification_cert'
 
 export interface QualificationType {
   id: QualificationTypeId
@@ -40,6 +41,7 @@ export const QUALIFICATION_TYPES: QualificationType[] = [
   { id: 'psych', name: 'Психиатрическое освидетельствование', shortName: 'Псих', defaultValidityMonths: 60, isCritical: true, hasGroup: false },
   { id: 'environmental', name: 'Экологическая безопасность', shortName: 'ЭкоБ', defaultValidityMonths: 36, isCritical: false, hasGroup: false },
   { id: 'industrial', name: 'Промышленная безопасность', shortName: 'ПБ', defaultValidityMonths: 60, isCritical: false, hasGroup: false },
+  { id: 'qualification_cert', name: 'Квалификационное удостоверение', shortName: 'Ку', defaultValidityMonths: 36, isCritical: false, hasGroup: false },
 ]
 
 /** Groups for height and confined-space admissions. */

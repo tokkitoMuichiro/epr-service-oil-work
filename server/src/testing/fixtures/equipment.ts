@@ -66,12 +66,15 @@ const WAREHOUSE_SLOTS = ['wh-north', 'wh-south', 'wh-east', 'wh-west', 'wh-centr
 const PEOPLE_IDS = [MASTER.id, KEEPER.id, ADMIN.id, ...DEMO_STAFF_USERS.map((person) => person.id)]
 
 function item(
-  partial: Omit<EquipmentItem, 'documents' | 'category' | 'hasDocuments' | 'fillStatus'> & Partial<EquipmentItem>,
+  partial: Omit<EquipmentItem, 'documents' | 'category' | 'hasDocuments' | 'fillStatus' | 'repairArrivedAt'> &
+    Partial<EquipmentItem>,
 ): EquipmentItem {
   const documents = partial.documents ?? []
+  const onRepair = partial.ownerType === 'WAREHOUSE' && partial.ownerWarehouseId === 'wh-repair'
   return {
     category: 'EQUIPMENT',
     fillStatus: 'OK',
+    repairArrivedAt: onRepair && partial.condition === 'IN_REPAIR' ? (partial.updatedAt ?? partial.createdAt ?? null) : null,
     ...partial,
     documents,
     hasDocuments: documents.length > 0,
@@ -562,6 +565,7 @@ export function demoEquipment(): EquipmentData {
         createdAt: '2026-03-22T09:30:00.000Z',
       },
     ],
+    remarks: [],
   }
 }
 

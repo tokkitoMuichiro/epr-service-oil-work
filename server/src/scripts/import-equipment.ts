@@ -20,7 +20,13 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { openDatabase, createStorage } from '../db.js'
 import { createUserRepository } from '../modules/auth/repository.js'
-import { emptyEquipment, EQUIPMENT_KEY, type EquipmentData, type EquipmentDocumentRecord } from '../modules/equipment/model.js'
+import {
+  emptyEquipment,
+  EQUIPMENT_KEY,
+  migrateEquipmentData,
+  type EquipmentData,
+  type EquipmentDocumentRecord,
+} from '../modules/equipment/model.js'
 import type { EquipmentHistoryEntry, EquipmentItem, RoleId, Transfer, Warehouse } from '../shared.js'
 import { isRoleId, REPAIR_WAREHOUSE_SLUG } from '../shared.js'
 
@@ -286,6 +292,7 @@ async function main() {
       pendingTransferId: row.pendingTransferId,
       fillStatus: row.fillStatus ?? 'OK',
       fillComment: row.fillComment,
+      repairArrivedAt: null,
       createdAt: row.createdAt ?? new Date().toISOString(),
       updatedAt: row.updatedAt ?? new Date().toISOString(),
     })
@@ -332,7 +339,13 @@ async function main() {
     throw new Error('В ERP уже есть оборудование. Передайте --replace (после бэкапа) или очистите модуль.')
   }
 
-  const next: EquipmentData = { warehouses, items, transfers, history: [...history, ...(replace ? [] : snapshot.state.history)] }
+  const next: EquipmentData = migrateEquipmentData({
+    warehouses,
+    items,
+    transfers,
+    history: [...history, ...(replace ? [] : snapshot.state.history)],
+    remarks: replace ? [] : (snapshot.state.remarks ?? []),
+  })
   snapshot.save(next)
 
   const report = {
