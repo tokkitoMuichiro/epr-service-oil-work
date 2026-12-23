@@ -400,3 +400,30 @@ describe('createTransferNotifier unit', () => {
     notifier.dispose()
   })
 })
+
+describe('notification setup check', () => {
+  it('tells whether the webhook may send personal messages', async () => {
+    const fake = createFakeBitrix()
+    const im = createLiveBitrixIm({ webhookUrl: FAKE_WEBHOOK, fetchImpl: fake.fetchImpl })
+    assert.deepEqual(await im.check(), { mode: 'live', canNotify: true, error: null })
+
+    fake.scopes.splice(fake.scopes.indexOf('im'), 1)
+    const denied = await im.check()
+    assert.equal(denied.canNotify, false)
+    assert.match(denied.error ?? '', /im/)
+  })
+
+  it('lists users and bases that notifications cannot reach', () => {
+    const unlinked = user({ id: 'u-unlinked', fullName: 'Без Битрикс', role: 'storekeeper' })
+    const { service } = setup({ users: [admin, keeper, unlinked] })
+    const draft = { address: '', note: '' }
+    service.createWarehouse(admin, { ...draft, name: 'Пустая', keeperIds: [] })
+    service.createWarehouse(admin, { ...draft, name: 'Без связи', keeperIds: [unlinked.id] })
+    service.createWarehouse(admin, { ...draft, name: 'Рабочая', keeperIds: [keeper.id] })
+
+    const gaps = service.notifyGaps()
+    assert.equal(gaps.usersWithoutBitrix, 1)
+    assert.ok(gaps.warehousesWithoutKeepers.includes('Пустая'))
+    assert.deepEqual(gaps.warehousesWithoutBitrix, ['Без связи'])
+  })
+})

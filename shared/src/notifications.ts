@@ -17,6 +17,24 @@ import {
   type Warehouse,
 } from './equipment.js'
 
+/** State of the Bitrix24 personal-message channel used for transfer digests. */
+export interface BitrixImStatus {
+  mode: 'mock' | 'live'
+  /** The webhook may call `im.notify`. */
+  canNotify: boolean
+  error: string | null
+}
+
+/** Why a transfer or repair notification may not reach anyone (settings check). */
+export interface EquipmentNotifyCheck extends BitrixImStatus {
+  /** Active users not linked to Bitrix24: they get no personal messages. */
+  usersWithoutBitrix: number
+  /** Nobody is notified about arrivals there, neither in ERP nor in Bitrix24. */
+  warehousesWithoutKeepers: string[]
+  /** Keepers are assigned, but none of them is linked to Bitrix24. */
+  warehousesWithoutBitrix: string[]
+}
+
 /** Visual tone for inbox rows and toasts (maps to `--status-*` on the client). */
 export type NotificationTone = 'warn' | 'bad' | 'info' | 'ok' | 'neutral'
 

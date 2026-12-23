@@ -67,10 +67,7 @@ onMounted(load)
       <UiButton size="sm" variant="ghost" @click="load">Повторить</UiButton>
     </p>
     <template v-else>
-      <div
-        class="ui-rows users__rows"
-        style="--ui-rows-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 7rem) minmax(0, 6.5rem) var(--ui-rows-actions)"
-      >
+      <div class="ui-rows users__rows">
         <div class="ui-rows__head">
           <span class="ui-rows__cell ui-rows__cell--name">Пользователь</span>
           <span class="ui-rows__cell">Логин</span>
@@ -93,7 +90,7 @@ onMounted(load)
               <span class="ui-rows__cell ui-rows__cell--name">
                 <UiClipText tag="strong" :text="u.fullName" />
               </span>
-              <span class="ui-rows__cell">
+              <span class="ui-rows__cell cell--login">
                 <UiClipText :text="u.login" />
                 <span v-if="u.bitrixUserId" class="users__bitrix">Битрикс24</span>
               </span>
@@ -103,7 +100,7 @@ onMounted(load)
               <span class="ui-rows__cell cell--created">
                 <UiClipText :text="formatDateRu(u.createdAt.slice(0, 10))" />
               </span>
-              <span class="ui-rows__cell">
+              <span class="ui-rows__cell cell--status">
                 <span class="ui-badge" :class="u.active ? 'ui-badge--ok' : ''">{{ u.active ? 'Активен' : 'Отключён' }}</span>
               </span>
               <span class="ui-rows__cell ui-rows__cell--actions" @click.stop>
@@ -142,6 +139,8 @@ onMounted(load)
 }
 
 .users__rows {
+  --ui-rows-actions: 7rem;
+  --ui-rows-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 6rem) minmax(0, 7rem) var(--ui-rows-actions);
   /* Fixed height so a short last page does not shrink the scrollport and re-fit pageSize. */
   height: min(52vh, 28rem);
   max-height: min(52vh, 28rem);
@@ -202,8 +201,49 @@ onMounted(load)
     flex: 1 1 auto;
   }
 
-  .users .ui-rows {
-    --ui-rows-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 6.5rem) var(--ui-rows-actions);
+  .users__rows {
+    height: auto;
+  }
+
+  .users__rows .ui-rows__item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name status'
+      'login actions'
+      'role actions';
+    row-gap: 2px;
+    height: auto;
+    max-height: none;
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .users__rows .ui-rows__item .ui-rows__cell--name {
+    grid-area: name;
+  }
+
+  .cell--login {
+    grid-area: login;
+  }
+
+  .cell--role {
+    grid-area: role;
+  }
+
+  .cell--login,
+  .cell--role {
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+  }
+
+  .cell--status {
+    grid-area: status;
+    justify-content: flex-end;
+  }
+
+  .users__rows .ui-rows__item .ui-rows__cell--actions {
+    grid-area: actions;
+    width: auto;
+    min-width: 0;
   }
 
   .cell--created {

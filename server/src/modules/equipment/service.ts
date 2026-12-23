@@ -56,6 +56,7 @@ import {
   validateWarehouseDraft,
   withKeeperWarehouses,
   type BitrixExportResult,
+  type BitrixImStatus,
   type BulkTransferDraft,
   type BulkTransferResult,
   type EquipmentAuth,
@@ -65,6 +66,7 @@ import {
   type EquipmentHistoryAction,
   type EquipmentHistoryEntry,
   type EquipmentItem,
+  type EquipmentNotifyCheck,
   type EquipmentPatch,
   type EquipmentPermission,
   type EquipmentPerson,
@@ -121,7 +123,7 @@ export interface EquipmentDeps {
   users: () => User[]
   permissionsOf?: (role: RoleId) => EquipmentPermission[]
   /** Bitrix ЛС; defaults to mock no-op. */
-  bitrixIm?: BitrixIm
+  bitrixIm?: Pick<BitrixIm, 'notify'>
   /** Optional absolute app URL for Bitrix digest deep links. */
   publicUrl?: string | null
   /** Test seam for the transfer digest timer. */
@@ -926,6 +928,18 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
         storagePath: `mock-disk/Оборудование/Учёт оборудования ${date}.xls`,
         rows: rows.length,
         exportedAt: nowIso(),
+      }
+    },
+
+    /** Gaps in the setup because of which transfer and repair notifications reach nobody. */
+    notifyGaps(): Omit<EquipmentNotifyCheck, keyof BitrixImStatus> {
+      const active = deps.users().filter((u) => u.active)
+      const activeIds = new Set(active.map((u) => u.id))
+      const withKeepers = state.warehouses.filter((w) => w.keeperIds.some((id) => activeIds.has(id)))
+      return {
+        usersWithoutBitrix: active.filter((u) => !u.bitrixUserId).length,
+        warehousesWithoutKeepers: state.warehouses.filter((w) => !withKeepers.includes(w)).map((w) => w.name),
+        warehousesWithoutBitrix: withKeepers.filter((w) => !warehouseKeepersWithBitrix(w, active).length).map((w) => w.name),
       }
     },
 

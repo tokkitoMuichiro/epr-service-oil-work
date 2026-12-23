@@ -66,7 +66,7 @@ function personLabel(id: string, fullName: string, short = false) {
 
 <template>
   <div class="layout ui-fill-page" :class="{ 'layout--collapsed': isPeopleCollapsed }">
-    <label class="picker ui-fill-chrome">
+    <label v-if="people.length" class="picker ui-fill-chrome">
       <span class="ui-overline">Сотрудник</span>
       <select class="ui-control" :value="userId" @change="select(($event.target as HTMLSelectElement).value)">
         <option v-for="p in people" :key="p.id" :value="p.id">
@@ -126,9 +126,9 @@ function personLabel(id: string, fullName: string, short = false) {
 
       <UiState
         v-if="!person"
-        title="Выберите сотрудника"
+        :title="search.trim() ? 'Никого не найдено' : 'За сотрудниками ничего не числится'"
         :icon="IconPersonnel"
-        text="Слева список сотрудников с числом позиций."
+        :text="search.trim() ? 'Измените поиск.' : 'Сотрудник появится здесь, когда примет оборудование.'"
       />
       <div v-else class="panel">
         <EquipmentBoard :items="items" :category="category" empty-text="За сотрудником ничего не числится.">

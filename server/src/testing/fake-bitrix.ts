@@ -37,6 +37,7 @@ export function createFakeBitrix() {
   const tokens = new Map<string, string>()
   const bitrixTasks = new Map<string, { id: string; title: string; status: string }>()
   const comments: { taskId: string; message: string }[] = []
+  const scopes = ['disk', 'user', 'task', 'tasks', 'im']
   const notifies: { to: string; message: string; type: string }[] = []
   objects.set(COMMON_ROOT, { ID: COMMON_ROOT, NAME: 'Общий диск', TYPE: 'folder', PARENT_ID: '', DELETED_TYPE: '0' })
 
@@ -150,6 +151,8 @@ export function createFakeBitrix() {
         comments.push({ taskId, message: String(params.FIELDS?.POST_MESSAGE ?? '') })
         return true
       }
+      case 'scope':
+        return scopes
       case 'im.notify': {
         notifies.push({
           to: String(params.USER_ID ?? params.TO_USER_ID ?? params.to ?? ''),
@@ -229,5 +232,6 @@ export function createFakeBitrix() {
     comments,
     bitrixTasks,
     notifies,
+    scopes,
   }
 }

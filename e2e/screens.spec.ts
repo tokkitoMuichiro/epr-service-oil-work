@@ -13,6 +13,7 @@ const PAGES = [
   ['equipment-mine', '/equipment/mine'],
   ['equipment-people', '/equipment/people'],
   ['warehouses', '/equipment/warehouses'],
+  ['equipment-history', '/equipment/history'],
   ['settings', '/settings'],
 ] as const
 

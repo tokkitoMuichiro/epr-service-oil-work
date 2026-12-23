@@ -13,7 +13,7 @@ import { useAccessStore, useRoleStore } from '@/entities/role'
 import { isIsoDate } from '@shared/dates'
 import { ReportForm } from '@/features/report-form'
 import { useMobilePagination } from '@/shared/lib/pagination'
-import { askConfirm, IconChevron, IconReports, PageHeader, UiButton, UiInput, UiPagination, UiState } from '@/shared/ui'
+import { askConfirm, IconChevron, IconClose, IconDownload, IconReports, PageHeader, UiButton, UiInput, UiPagination, UiState } from '@/shared/ui'
 
 const store = useDailyReportsStore()
 const {
@@ -156,16 +156,57 @@ async function onSubmit(draft: DailyReportDraft) {
   }
 }
 
-async function toggleTrust() {
-  if(!session.user) return
-  const message = store.trusted ? 'Очередь и черновики будут удалены с устройства.' :
-    'На 7 дней в этом браузере останутся объекты, черновики и очередь. Данные доступны пользователям устройства. Не включайте на общем ПК.'
-  if(!await askConfirm({title:store.trusted?'Удалить локальные данные?':'Доверять устройству?',message,confirmText:'Подтвердить'})) return
+const offlineNote = ref<{ tone: 'ok' | 'warn'; text: string } | null>(null)
+
+async function disableOffline() {
+  const isConfirmed = await askConfirm({
+    title: 'Выключить офлайн-режим?',
+    message: 'Черновики и неотправленные отчёты будут удалены с этого устройства.',
+    confirmText: 'Выключить',
+  })
+  if (!isConfirmed) return
+  clearOffline()
+  store.refreshQueue()
+  offlineNote.value = { tone: 'ok', text: 'Офлайн-режим выключен, данные удалены с устройства.' }
+}
+
+async function enableOffline(userId: string) {
+  if (status.value !== 'ready') {
+    offlineNote.value = { tone: 'warn', text: 'Список объектов ещё не загружен. Повторите через несколько секунд.' }
+    return
+  }
+  if (!store.active.length) {
+    offlineNote.value = {
+      tone: 'warn',
+      text: 'Офлайн-режим не включён: нет объектов, доступных для нового отчёта. Проверьте, что задача объекта в Битрикс24 активна.',
+    }
+    return
+  }
+  const isConfirmed = await askConfirm({
+    title: 'Включить офлайн-режим?',
+    message:
+      'Отчёты можно будет заполнять без интернета: они отправятся, когда появится связь. Объекты и черновики хранятся в этом браузере 7 дней — не включайте на общем компьютере.',
+    confirmText: 'Включить',
+    tone: 'default',
+  })
+  if (!isConfirmed) return
+  trustDevice(userId, store.active)
+  store.refreshQueue()
+  offlineNote.value = {
+    tone: 'ok',
+    text: 'Офлайн-режим включён на 7 дней. Без связи откройте ERP на этом устройстве и заполните отчёт — он отправится, когда появится интернет.',
+  }
+}
+
+async function toggleOffline() {
+  if (!session.user) return
+  offlineNote.value = null
   try {
-    if(store.trusted) clearOffline()
-    else trustDevice(session.user.id,store.active)
-    store.refreshQueue()
-  } catch {store.saveError='Хранилище браузера недоступно'}
+    if (store.trusted) await disableOffline()
+    else await enableOffline(session.user.id)
+  } catch {
+    offlineNote.value = { tone: 'warn', text: 'Хранилище браузера недоступно. Проверьте, что не включён приватный режим.' }
+  }
 }
 
 const workspace = ref<HTMLElement | null>(null)
@@ -196,12 +237,31 @@ function changeObject() {
             Архив
           </button>
         </div>
+        <UiButton
+          class="offline-toggle"
+          :class="{ 'offline-toggle--on': store.trusted }"
+          variant="ghost"
+          :aria-label="store.trusted ? 'Выключить офлайн-режим' : 'Включить офлайн-режим'"
+          :title="store.trusted ? 'Отчёты можно заполнять без интернета. Нажмите, чтобы выключить' : 'Заполнять отчёты без интернета'"
+          @click="toggleOffline"
+        >
+          <span v-if="store.trusted" class="offline-toggle__dot" aria-hidden="true" />
+          <IconDownload v-else :size="16" />
+          <span class="ui-hide-mobile">{{ store.trusted ? 'Офлайн-режим включён' : 'Включить офлайн-режим' }}</span>
+          <span class="offline-toggle__short">Офлайн</span>
+        </UiButton>
       </template>
     </PageHeader>
 
-    <div v-if="canEdit" class="toolbar sync">
-      <button type="button" :disabled="!store.trusted && (status!=='ready' || !store.active.length)" @click="toggleTrust">{{store.trusted?'Доверенное устройство · отключить':'Работа без сети'}}</button>
-      <details v-if="store.queue.length">
+    <div v-if="offlineNote" class="offline-note" :data-tone="offlineNote.tone" role="status">
+      <span>{{ offlineNote.text }}</span>
+      <button type="button" class="ui-icon-button" aria-label="Скрыть" title="Скрыть" @click="offlineNote = null">
+        <IconClose :size="16" />
+      </button>
+    </div>
+
+    <div v-if="canEdit && store.queue.length" class="toolbar sync">
+      <details>
         <summary role="status">Не отправлен отчёт · В очереди {{store.queue.length}}</summary>
         <div v-for="d in store.queue" :key="d.operationId">
           {{store.active.find(o=>o.id===d.objectId)?.name || d.objectId}} · {{d.date}}
@@ -420,7 +480,53 @@ function changeObject() {
 
 <style scoped>
 .sync { max-height: 25dvh; overflow:auto; align-items:center; }
-.sync button,.sync summary {background:transparent;color:var(--text-link);cursor:pointer;border:0;padding:6px;}
+.sync summary { padding: 6px; color: var(--text-link); cursor: pointer; }
+
+.offline-toggle {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.offline-toggle--on {
+  border-color: var(--status-ok-border);
+  color: var(--status-ok-fg);
+}
+
+.offline-toggle__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--status-ok-solid);
+}
+
+.offline-toggle__short {
+  display: none;
+}
+
+.offline-note {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: 1px solid var(--status-ok-border);
+  border-radius: var(--radius);
+  background: var(--status-ok-bg);
+  color: var(--status-ok-fg);
+  font-size: var(--font-size-sm);
+}
+
+.offline-note[data-tone='warn'] {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-fg);
+}
+
+.offline-note .ui-icon-button {
+  color: inherit;
+}
+
 .page {
   display: flex;
   flex-direction: column;
@@ -719,8 +825,21 @@ function changeObject() {
     height: var(--control-height);
   }
 
+  .page :deep(.page-header__tabs) {
+    gap: var(--space-2);
+  }
+
   .page :deep(.ui-segmented) {
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .offline-toggle {
+    padding: 0 var(--space-3);
+  }
+
+  .offline-toggle__short {
+    display: inline;
   }
 
   .page :deep(.ui-segmented > button) {

@@ -45,7 +45,7 @@ watch(
 </script>
 
 <template>
-  <section class="shell ui-fill-page">
+  <section class="section ui-fill-page">
     <PageHeader class="ui-fill-chrome" :title="title" :description="isEmbed ? undefined : route.meta.description" />
 
     <nav v-if="isEmbed" class="embed-nav ui-fill-chrome" aria-label="Разделы оборудования">
@@ -76,14 +76,15 @@ watch(
     </UiState>
     <template v-else-if="store.status !== 'idle'">
       <RouterView v-slot="{ Component }">
-        <component :is="Component" class="shell__view" />
+        <component :is="Component" class="section__view" />
       </RouterView>
     </template>
   </section>
 </template>
 
 <style scoped>
-.shell {
+/* Not `.shell`: AppShell scoped styles also match the root of a routed page. */
+.section {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -93,20 +94,20 @@ watch(
   height: 100%;
 }
 
-.shell :deep(.page-header) {
+.section :deep(.page-header) {
   flex: 0 0 auto;
   width: 100%;
   flex-direction: column;
   align-items: stretch;
 }
 
-.shell :deep(.page-header__text) {
+.section :deep(.page-header__text) {
   flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
 }
 
-.shell__view {
+.section__view {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -170,7 +171,7 @@ watch(
 }
 
 @media (max-width: 860px) {
-  .shell {
+  .section {
     gap: var(--space-2);
   }
 

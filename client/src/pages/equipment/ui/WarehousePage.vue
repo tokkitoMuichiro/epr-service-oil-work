@@ -25,6 +25,9 @@ const keepers = computed(() => {
   const names = warehouse.value?.keeperIds.map((id) => shortFullName(store.personName(id))) ?? []
   return names.length ? names.join(', ') : 'не назначены'
 })
+const hasKeepers = computed(() =>
+  Boolean(warehouse.value?.keeperIds.some((id) => store.people.some((p) => p.id === id))),
+)
 const canStock = computed(() => !isRepair.value && canStockWarehouse(store.auth, warehouseId.value))
 </script>
 
@@ -46,6 +49,10 @@ const canStock = computed(() => !isRepair.value && canStockWarehouse(store.auth,
           Здесь только два состояния: «В ремонте» и «Отремонтировано». Поступление всегда в «В ремонте»; передать
           позицию дальше можно только после «Отремонтировано». В колонке владельца видно, кто отправил в ремонт.
           Позиции дольше 7 дней в ремонте помечаются «{{ REPAIR_STALE_MARKER }}».
+        </p>
+        <p v-if="!hasKeepers" class="notice" role="status">
+          Кладовщики не назначены — уведомления {{ isRepair ? 'о поступлении и долгом ремонте' : 'о передачах на эту базу' }}
+          никто не получит. Назначьте их в списке баз.
         </p>
       </div>
     </div>
@@ -107,5 +114,15 @@ const canStock = computed(() => !isRepair.value && canStockWarehouse(store.auth,
 
 .head .panel__text:last-child {
   margin-bottom: 0;
+}
+
+.notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--status-warn-border);
+  border-radius: var(--radius);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-fg);
+  font-size: var(--font-size-sm);
 }
 </style>

@@ -32,6 +32,41 @@ test('нижнее меню остаётся у края экрана после
   await expect(nav).toHaveCount(0)
 })
 
+test('нижнее меню не перекрыто содержимым ни в одном разделе', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const path of ['/', '/contracts', '/personnel', '/reports', '/training', '/equipment/all', '/equipment/mine', '/equipment/people', '/equipment/warehouses', '/equipment/history', '/settings']) {
+    await page.goto(path)
+    await page.waitForLoadState('networkidle')
+    const isNavOnTop = await page.evaluate(() => Boolean(document.elementFromPoint(195, innerHeight - 10)?.closest('.mobile-links')))
+    expect(isNavOnTop, path).toBe(true)
+  }
+})
+
+test('кнопки действий в строках списков не обрезаются', async ({ page }) => {
+  const query = new URLSearchParams({ title: 'Памятка', programIds: 'pr-fire', fileName: 'memo.pdf', mimeType: 'application/pdf' })
+  const upload = await page.request.post('/api/training/materials/upload?' + query, {
+    headers: { 'Content-Type': 'application/octet-stream' },
+    data: Buffer.from('%PDF-memo'),
+  })
+  expect(upload.status(), await upload.text()).toBe(201)
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    for (const path of ['/training/materials', '/training/directions', '/training', '/equipment/warehouses', '/equipment/all', '/settings']) {
+      await page.goto(path)
+      const cells = page.locator('li .ui-rows__cell--actions, li .cell--actions')
+      await cells.first().waitFor()
+      const clipped = await cells.evaluateAll((list) => list.filter((cell) => {
+        const box = cell.getBoundingClientRect()
+        return [...cell.querySelectorAll('button')].some((button) => {
+          const b = button.getBoundingClientRect()
+          return b.width > 0 && (b.left < box.left - 1 || b.right > box.right + 1)
+        })
+      }).length)
+      expect(clipped, path + ' ' + width).toBe(0)
+    }
+  }
+})
+
 test('фильтр оборудования работает в одной панели и восстанавливается при возврате', async ({ page }) => {
   await page.goto('/equipment/all?filter=repair')
   const filter = page.getByLabel('Фильтр оборудования', { exact: true })

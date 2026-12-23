@@ -1,17 +1,25 @@
 import { Router } from 'express'
-import { param, rawBody, requestDisposition, requestUser, sendFile, trimmed, uploadedFile } from '../../http.js'
-import { EQUIPMENT_DOCUMENT_MAX_BYTES, todayIso, type EquipmentCondition } from '../../shared.js'
+import { param, rawBody, requestDisposition, requestRole, requestUser, sendFile, trimmed, uploadedFile } from '../../http.js'
+import { EQUIPMENT_DOCUMENT_MAX_BYTES, todayIso, type EquipmentCondition, type EquipmentNotifyCheck } from '../../shared.js'
 import { XLSX_MIME } from '../../excel.js'
 import { equipmentWorkbook } from './excel.js'
+import type { AccessStore } from '../access/store.js'
+import type { BitrixIm } from '../bitrix-im/index.js'
 import type { EquipmentService } from './service.js'
 
 const documentBody = rawBody(EQUIPMENT_DOCUMENT_MAX_BYTES)
 
-export function equipmentRouter(service: EquipmentService) {
+export function equipmentRouter(service: EquipmentService, deps: { access: AccessStore; bitrixIm: BitrixIm }) {
   const router = Router()
 
   router.get('/state', (req, res) => {
     res.json(service.state(requestUser(req)))
+  })
+
+  router.get('/notifications/check', async (req, res) => {
+    deps.access.requirePermission(requestRole(req), 'settings_manage')
+    const item: EquipmentNotifyCheck = { ...(await deps.bitrixIm.check()), ...service.notifyGaps() }
+    res.json({ item })
   })
 
   router.get('/export.xlsx', (req, res) => {

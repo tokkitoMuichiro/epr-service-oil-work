@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { DOCUMENT_UPLOAD_ERROR, documentUploadMimeType } from '@shared/files'
 import { useRoleStore } from '@/entities/role'
-import { errorMessage as toMessage } from '@/shared/api'
+import { ApiError, errorMessage as toMessage } from '@/shared/api'
 import { reloadStatus } from '@/shared/lib/load-status'
 import { equipmentApi } from '../api/equipment'
 import {
@@ -22,6 +22,7 @@ import {
   type EquipmentPatch,
   type EquipmentPermission,
   type EquipmentPerson,
+  type EquipmentState,
   type Transfer,
   type TransferDraft,
   type Warehouse,
@@ -29,6 +30,16 @@ import {
 } from './types'
 
 const NOBODY: EquipmentPerson = { id: '', fullName: '—', role: 'office', warehouseIds: [] }
+
+/** Keeps the old reference when nothing changed, so lists and open cards do not re-render on every refresh. */
+function assignChanged<T>(target: Ref<T>, next: T) {
+  if (JSON.stringify(target.value) !== JSON.stringify(next)) target.value = next
+}
+
+/** No connection, an expired session or a restarting server: the next refresh or user action deals with it. */
+function isTransient(error: unknown) {
+  return error instanceof ApiError && (error.status === 0 || error.status === 401 || error.status >= 500)
+}
 
 export const useEquipmentStore = defineStore('equipment', () => {
   const roleStore = useRoleStore()
@@ -43,11 +54,14 @@ export const useEquipmentStore = defineStore('equipment', () => {
   const actionError = ref('')
   const busy = ref(false)
   const lastBitrixExport = ref<BitrixExportResult | null>(null)
+  /** Grows with every foreground load or reset: a background answer requested earlier is stale. */
+  let revision = 0
 
   const auth = computed(() => authFor(persona.value, permissions.value))
   const isReady = computed(() => status.value === 'ready')
 
   function reset() {
+    revision += 1
     persona.value = NOBODY
     permissions.value = []
     people.value = []
@@ -92,14 +106,31 @@ export const useEquipmentStore = defineStore('equipment', () => {
     ),
   )
 
+  function applyState(state: EquipmentState) {
+    assignChanged(persona, state.persona)
+    assignChanged(permissions, state.permissions)
+    assignChanged(people, state.people)
+    assignChanged(warehouses, state.warehouses)
+    // Transfers first: a pending item without its transfer would not count as incoming.
+    assignChanged(transfers, state.transfers)
+    assignChanged(items, state.items)
+  }
+
   async function fetchState() {
-    const state = await equipmentApi.state()
-    persona.value = state.persona
-    permissions.value = state.permissions
-    people.value = state.people
-    warehouses.value = state.warehouses
-    items.value = state.items
-    transfers.value = state.transfers
+    revision += 1
+    applyState(await equipmentApi.state())
+  }
+
+  /** Picks up other people's changes (incoming transfers, repairs) while the app stays open. */
+  async function refreshInBackground() {
+    if (status.value !== 'ready' || busy.value) return
+    const requested = revision
+    try {
+      const state = await equipmentApi.state()
+      if (requested === revision && !busy.value) applyState(state)
+    } catch (e) {
+      if (!isTransient(e)) actionError.value = toMessage(e, 'Не удалось обновить данные оборудования')
+    }
   }
 
   async function load() {
@@ -283,6 +314,7 @@ export const useEquipmentStore = defineStore('equipment', () => {
     pendingReview,
     myItems,
     load,
+    refreshInBackground,
     reset,
     clearActionError,
     findItem,

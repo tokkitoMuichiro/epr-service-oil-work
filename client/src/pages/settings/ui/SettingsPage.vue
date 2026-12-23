@@ -6,6 +6,7 @@ import { ROLE_SUMMARY } from '../model/roles'
 import AccessMatrix from './AccessMatrix.vue'
 import AuditPanel from './AuditPanel.vue'
 import BitrixCheck from './BitrixCheck.vue'
+import NotifyCheck from './NotifyCheck.vue'
 import UsersPanel from './UsersPanel.vue'
 
 const access = useAccessStore()
@@ -46,7 +47,7 @@ const currentRoleHint = computed(() => {
       <section class="panel">
         <h2 class="panel__title">Роли и права</h2>
         <p class="panel__text">
-          <template v-if="currentRoleHint">Ваша роль — {{ currentRoleHint }}. </template>
+          <template v-if="currentRoleHint">Ваша роль — {{ currentRoleHint }} </template>
           Права проверяются на сервере.
           <template v-if="isEditable">
             Изменения сохраняются сразу и действуют для всех сотрудников роли. Права администратора и
@@ -55,6 +56,15 @@ const currentRoleHint = computed(() => {
           <template v-else>Менять права может только администратор.</template>
         </p>
         <AccessMatrix />
+      </section>
+
+      <section v-if="isEditable" class="panel">
+        <h2 class="panel__title">Уведомления по оборудованию</h2>
+        <p class="panel__text">
+          О передачах узнаёт получатель или кладовщики базы, о поступлении в ремонт и ремонте дольше 7 дней — кладовщики
+          базы «Ремонт». В Битрикс24 приходят сообщения о передачах и поступлении в ремонт.
+        </p>
+        <NotifyCheck />
       </section>
 
       <section v-if="isEditable" class="panel">

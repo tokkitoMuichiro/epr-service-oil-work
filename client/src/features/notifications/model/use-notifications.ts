@@ -3,10 +3,15 @@ import { useRouter, type Router } from 'vue-router'
 import { buildEquipmentNotifications, type NotificationItem } from '@shared/notifications'
 import { useEquipmentStore } from '@/entities/equipment'
 import { useAccessStore, useRoleStore } from '@/entities/role'
+import { MOBILE_QUERY, matchesMedia } from '@/shared/lib/media'
 import { MOCK_NOTIFICATIONS, USE_MOCK_NOTIFICATIONS } from './mock-notifications'
 import { clearReadIds, loadReadIds, persistReadIds } from './read-state'
 
 const TOAST_MAX = 3
+/** Toasts cover the page buttons, so they leave by themselves; the bell keeps the notification. */
+const TOAST_MS = 15_000
+const MOBILE_TOAST_MS = 6_000
+const REFRESH_MS = 60_000
 
 export interface NotificationRow extends NotificationItem {
   isRead: boolean
@@ -89,6 +94,7 @@ function dismissAllToasts() {
 function showToast(item: NotificationItem) {
   markToastSeen(item.id)
   activeToasts.value = [...activeToasts.value, { id: item.id, item, createdAt: Date.now() }]
+  window.setTimeout(() => dismissToast(item.id), matchesMedia(MOBILE_QUERY) ? MOBILE_TOAST_MS : TOAST_MS)
 }
 
 function flushToastQueue() {
@@ -104,7 +110,9 @@ function enqueueToasts(list: NotificationItem[]) {
   const unread = list.filter((item) => !readIds.value.has(item.id) && !toastSeenIds.value.has(item.id))
   if (!unread.length) return
   const queuedIds = new Set([...activeToasts.value.map((t) => t.id), ...toastQueue.value.map((t) => t.id)])
-  for (const item of unread) {
+  const shown = matchesMedia(MOBILE_QUERY) ? unread.slice(0, TOAST_MAX) : unread
+  for (const item of unread.slice(shown.length)) markToastSeen(item.id)
+  for (const item of shown) {
     if (queuedIds.has(item.id)) continue
     queuedIds.add(item.id)
     toastQueue.value = [...toastQueue.value, item]
@@ -154,7 +162,7 @@ function subscribe() {
   subscribers += 1
   if (subscribers > 1) return
 
-  let initialInbox = true
+  // Fresh shell mount (login / app open): re-toast all currently unread items.
   toastSeenIds.value = new Set()
   toastQueue.value = []
   for (const toast of [...activeToasts.value]) dismissToast(toast.id)
@@ -163,6 +171,9 @@ function subscribe() {
   const access = useAccessStore()
   const session = useRoleStore()
   routerRef = useRouter()
+
+  /** Moves on with every refresh: a repair turns stale by time alone, without any change in the data. */
+  const now = ref(Date.now())
 
   canShowRef = computed(() => access.canView('equipment') || USE_MOCK_NOTIFICATIONS)
   itemsRef = computed(() => {
@@ -174,13 +185,16 @@ function subscribe() {
     if (equipment.persona.id && equipment.persona.id !== userId) return mocks
     return [
       ...mocks,
-      ...buildEquipmentNotifications({
-        persona: equipment.persona,
-        permissions: equipment.permissions,
-        items: equipment.items,
-        transfers: equipment.transfers,
-        warehouses: equipment.warehouses,
-      }),
+      ...buildEquipmentNotifications(
+        {
+          persona: equipment.persona,
+          permissions: equipment.permissions,
+          items: equipment.items,
+          transfers: equipment.transfers,
+          warehouses: equipment.warehouses,
+        },
+        now.value,
+      ),
     ]
   })
 
@@ -192,10 +206,7 @@ function subscribe() {
       const activeIds = new Set(list.map((item) => item.id))
       pruneRead(activeIds)
       dismissGoneToasts(activeIds)
-      if (initialInbox || window.matchMedia('(max-width: 860px)').matches) {
-        for (const id of activeIds) markToastSeen(id)
-        initialInbox = false
-      } else enqueueToasts(list)
+      enqueueToasts(list)
     },
     { immediate: true },
   )
@@ -213,7 +224,19 @@ function subscribe() {
     { immediate: true },
   )
 
+  function refresh() {
+    if (document.visibilityState !== 'visible' || !canShowRef?.value || !session.user?.id) return
+    now.value = Date.now()
+    void equipment.refreshInBackground()
+  }
+  const refreshTimer = window.setInterval(refresh, REFRESH_MS)
+  document.addEventListener('visibilitychange', refresh)
+  window.addEventListener('online', refresh)
+
   stopWatches = () => {
+    window.clearInterval(refreshTimer)
+    document.removeEventListener('visibilitychange', refresh)
+    window.removeEventListener('online', refresh)
     stopItems()
     stopCanShow()
     stopSession()
