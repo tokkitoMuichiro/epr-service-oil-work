@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { useRoute, useRouter } from 'vue-router'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
+  CONDITION_LABEL,
   CARD_KIND_OPTIONS,
   ConditionBadge,
   DEFAULT_CONDITION_OPTIONS,
@@ -60,6 +62,14 @@ const query = ref('')
 const kindFilter = ref('')
 const selectedIds = ref<string[]>([])
 const detailId = ref<string | null>(null)
+const route = useRoute()
+const router = useRouter()
+watch(() => [route.query.item, props.items] as const, ([id,items]) => {
+  if (typeof id === 'string' && items.some(i => i.id === id)) {
+    detailId.value = id
+    void router.replace({ query: { ...route.query, item: undefined } })
+  }
+}, { immediate: true })
 const transferItems = ref<EquipmentItem[]>([])
 const isTransferOpen = ref(false)
 const editItem = ref<EquipmentItem | null>(null)
@@ -317,7 +327,7 @@ function onTransferred() {
               aria-label="Состояние"
               @click="toggleSort('condition')"
             >
-              Сост.<span class="ui-sort__arrow" aria-hidden="true">{{ arrow('condition') }}</span>
+              Состояние<span class="ui-sort__arrow" aria-hidden="true">{{ arrow('condition') }}</span>
             </button>
           </span>
           <span class="cell cell--docs" :aria-sort="ariaSort('documents')">
@@ -329,7 +339,7 @@ function onTransferred() {
               aria-label="Документы"
               @click="toggleSort('documents')"
             >
-              Док.<span class="ui-sort__arrow" aria-hidden="true">{{ arrow('documents') }}</span>
+              Файлы<span class="ui-sort__arrow" aria-hidden="true">{{ arrow('documents') }}</span>
             </button>
           </span>
           <span v-if="showOwner" class="cell cell--owner" :aria-sort="ariaSort('owner')">
@@ -347,6 +357,8 @@ function onTransferred() {
               class="rows__item rows__item--wrap"
               :class="{ 'rows__item--selected': isSelected(item) }"
               :data-state="rowState(item)"
+              tabindex="0"
+              @keydown.enter.self.prevent="detailId = item.id"
               @click="detailId = item.id"
             >
               <span class="cell cell--check" @click.stop>
@@ -378,7 +390,7 @@ function onTransferred() {
                 <UiClipText class="mono" :text="idText(item)" />
               </span>
               <span class="cell cell--condition">
-                <ConditionBadge v-if="!isCard" compact :condition="item.condition" />
+                <span v-if="!isCard" class="condition-text"><ConditionBadge compact :condition="item.condition" /> {{ CONDITION_LABEL[item.condition] }}</span>
                 <span v-else class="muted">—</span>
               </span>
               <span class="cell cell--docs">
@@ -459,6 +471,7 @@ function onTransferred() {
 </template>
 
 <style scoped>
+.condition-text { line-height: 1.15; font-size: 12px; display: flex; align-items: center; gap: 4px; white-space: normal; }
 .board {
   gap: var(--space-3);
   min-width: 0;
@@ -534,8 +547,8 @@ function onTransferred() {
   --check-col: var(--tap-size);
   --name-col: minmax(0, 2.2fr);
   --id-col: minmax(0, 0.9fr);
-  --condition-col: 3.25rem;
-  --docs-col: 3.25rem;
+  --condition-col: 7.4rem;
+  --docs-col: 4.5rem;
   --owner-col: minmax(0, 1.05fr);
   --actions-col: var(--ui-rows-actions);
   display: flex;
@@ -836,7 +849,7 @@ function onTransferred() {
   }
 
   .rows {
-    --condition-col: 1.5rem;
+    --condition-col: 5.8rem;
     --docs-col: 1.5rem;
     --owner-col: minmax(0, 1.05fr);
     --actions-col: 5.75rem;
@@ -922,8 +935,10 @@ function onTransferred() {
 
   .cell--condition {
     grid-area: condition;
-    min-width: 1.5rem;
-    max-width: 1.5rem;
+    min-width: 0;
+    max-width: 6.6rem;
+    line-height: 1.2;
+    overflow: visible;
     justify-content: flex-start;
   }
 

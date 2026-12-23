@@ -2,11 +2,7 @@ import { bitrixError } from '../../disk/disk.js'
 import type { BitrixConfig } from '../../disk/index.js'
 import { normalizeWebhookUrl } from '../../disk/live.js'
 import { badRequest, conflict, notFound } from '../../http.js'
-import {
-  isBitrixTaskInProgress,
-  parseBitrixTaskRef,
-  type BitrixTaskBinding,
-} from '../../shared.js'
+import { isBitrixTaskInProgress, parseBitrixTaskRef, type BitrixTaskBinding } from '../../shared.js'
 
 export interface BitrixTaskInfo {
   id: string
@@ -20,10 +16,12 @@ export interface BitrixTasks {
   get(taskId: string): Promise<BitrixTaskInfo>
   /** True when the task exists and status is «В работе». */
   isActive(taskId: string): Promise<boolean>
+  hasComment?(taskId: string, marker: string): Promise<boolean>
   addComment(taskId: string, text: string): Promise<void>
 }
 
 interface RestBody<T> {
+  next?: number
   result?: T
   error?: string
   error_description?: string
@@ -58,10 +56,11 @@ export function createLiveBitrixTasks(options: { webhookUrl: string; fetchImpl?:
   const base = normalizeWebhookUrl(options.webhookUrl)
   const doFetch = options.fetchImpl ?? fetch
 
-  async function call<T>(method: string, params: Record<string, unknown>): Promise<T> {
+  async function call<T>(method: string, params: Record<string, unknown>, page?: { next?: number }): Promise<T> {
     let response: Response
     try {
       response = await doFetch(`${base}${method}.json`, {
+        signal: AbortSignal.timeout(20000),
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params),
@@ -71,7 +70,10 @@ export function createLiveBitrixTasks(options: { webhookUrl: string; fetchImpl?:
     }
     const body = (await response.json().catch(() => null)) as RestBody<T> | null
     const code = body?.error ?? ''
-    if (response.ok && body && !code) return body.result as T
+    if (response.ok && body && !code) {
+      if (page) page.next = body.next
+      return body.result as T
+    }
     if (code === 'insufficient_scope' || code === 'ACCESS_DENIED' || response.status === 403) {
       bitrixError('У вебхука Битрикс нет права на задачи (task / tasks)')
     }
@@ -117,6 +119,23 @@ export function createLiveBitrixTasks(options: { webhookUrl: string; fetchImpl?:
       return isBitrixTaskInProgress(task.status)
     },
 
+    async hasComment(taskId, marker) {
+      let start = 0
+      for (;;) {
+        const page: { next?: number } = {}
+        const comments = await call<{ POST_MESSAGE?: string }[]>(
+          'task.commentitem.getlist',
+          { TASKID: Number(taskId), start },
+          page,
+        )
+        if (!Array.isArray(comments) || comments.some((c) => typeof c.POST_MESSAGE !== 'string'))
+          throw new Error('Комментарии недоступны')
+        if (comments.some((c) => c.POST_MESSAGE?.includes(marker))) return true
+        if (page.next == null) return false
+        if (!Number.isSafeInteger(page.next) || page.next <= start) throw new Error('Ошибка загрузки комментариев')
+        start = page.next
+      }
+    },
     async addComment(taskId, text) {
       await call('task.commentitem.add', {
         TASKID: Number(taskId),
@@ -129,6 +148,7 @@ export function createLiveBitrixTasks(options: { webhookUrl: string; fetchImpl?:
 /** In-memory tasks for tests and mock mode. */
 export function createMockBitrixTasks(seed: BitrixTaskInfo[] = []): BitrixTasks {
   const tasks = new Map<string, BitrixTaskInfo>(seed.map((t) => [t.id, { ...t }]))
+  const comments = new Map<string, string[]>()
   let seq = 10_000
 
   return {
@@ -169,8 +189,11 @@ export function createMockBitrixTasks(seed: BitrixTaskInfo[] = []): BitrixTasks 
       return isBitrixTaskInProgress(task.status)
     },
 
-    async addComment() {
-      /* no-op in mock */
+    async hasComment(id, marker) {
+      return (comments.get(id) ?? []).some((c) => c.includes(marker))
+    },
+    async addComment(id, text) {
+      comments.set(id, [...(comments.get(id) ?? []), text])
     },
   }
 }

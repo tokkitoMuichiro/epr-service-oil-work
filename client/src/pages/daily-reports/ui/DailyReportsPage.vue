@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { http, errorMessage as describeError } from '@/shared/api'
 import { storeToRefs } from 'pinia'
 import {
-  formatReportPlainText,
+  clearOffline, trustDevice, formatReportPlainText,
   useDailyReportsStore,
   type DailyReport,
   type DailyReportDraft,
 } from '@/entities/daily-report'
-import { useAccessStore } from '@/entities/role'
-import { todayIso } from '@shared/dates'
+import { useAccessStore, useRoleStore } from '@/entities/role'
+import { isIsoDate } from '@shared/dates'
 import { ReportForm } from '@/features/report-form'
 import { useMobilePagination } from '@/shared/lib/pagination'
-import { IconChevron, IconReports, PageHeader, UiButton, UiInput, UiPagination, UiState } from '@/shared/ui'
+import { askConfirm, IconChevron, IconReports, PageHeader, UiButton, UiInput, UiPagination, UiState } from '@/shared/ui'
 
 const store = useDailyReportsStore()
 const {
@@ -36,14 +38,82 @@ const {
 
 const formSeed = ref<DailyReport | null>(null)
 const searchDraft = ref('')
-const objectPager = useMobilePagination(objects, { resetOn: [searchQuery] })
+const route = useRoute()
+const session = useRoleStore()
+const startDate = ref('')
+const states = { saved: 'Сохранён', review: 'На проверке', returned: 'На доработке', approved: 'Утверждён' }
+const history = ref<DailyReport[]>([])
+const filtered = computed(() => {
+  if (!route.query.missing || !startDate.value) return objects.value
+  const ids = [route.query.missing].flat()
+  return objects.value.filter(o => ids.includes(o.id) && !store.reports.some(r => r.objectId === o.id && r.date === startDate.value))
+})
+const objectPager = useMobilePagination(filtered, { resetOn: [searchQuery] })
 const datePager = useMobilePagination(archiveDates, { resetOn: [selectedObjectId] })
 const access = useAccessStore()
 const canEdit = computed(() => access.can('reports_edit'))
 
-onMounted(() => {
-  void store.load()
+async function followLink() {
+  const { object, date, missing } = route.query
+  startDate.value = typeof date === 'string' && isIsoDate(date) ? date : ''
+  if (!object && !missing) return
+  await store.search('')
+  changeObject()
+  store.setMode(canEdit.value && !route.query.archive ? 'create' : 'archive')
+  if (typeof object === 'string') {
+    if (!store.active.some(o=>o.id===object)) store.setMode('archive')
+    if (objects.value.some(o => o.id === object)) {
+      await selectObject(object)
+      if (route.query.archive && startDate.value) await store.openArchiveDate(startDate.value)
+    }
+    else searchError.value = 'Объект недоступен для отчётов. Проверьте активность задачи Битрикс.'
+  }
+}
+onMounted(async () => {
+  await store.load()
+  await followLink()
 })
+watch(() => route.fullPath, followLink)
+
+function editReport(report: DailyReport) {
+  store.reports = [report, ...store.reports.filter(r => r.id !== report.id)]
+  formSeed.value = report
+  store.setMode('create')
+}
+function openReport(date: string) {
+  store.setMode('archive')
+  void store.openArchiveDate(date)
+}
+function reportUrl(r: DailyReport) {
+  return '/reports/' + encodeURIComponent(r.objectId) + '/' + r.date
+}
+const reason = ref('')
+watch(viewingReport, () => { history.value = []; reason.value = '' })
+async function versions(r: DailyReport) {
+  try {
+    const response = await http.get<{ items: DailyReport[] }>(reportUrl(r) + '/history')
+    if (viewingReport.value === r) history.value = response.items
+  } catch (error) { store.archiveError = describeError(error, 'Не удалось загрузить версии') }
+}
+async function retryDelivery(r: DailyReport) {
+  if (!await askConfirm({ title: 'Повторить отправку?', message: 'Проверьте, что в задаче ещё нет комментария.', confirmText: 'Отправить', tone: 'default' })) return
+  store.archiveError = ''
+  try {
+    const { item } = await http.post<{ item: DailyReport }>(reportUrl(r) + '/retry', { expectedVersion: r.updatedAt })
+    store.reports = store.reports.map(old => old.id === item.id ? item : old)
+    if (viewingReport.value === r) store.viewingReport = item
+  } catch (error) { store.archiveError = describeError(error, 'Не удалось отправить комментарий') }
+}
+async function decide(r: DailyReport, state: 'review' | 'returned' | 'approved') {
+  const note = state === 'returned' ? reason.value.trim() : ''
+  if (state === 'returned' && !note) return
+  if (state === 'approved' && !await askConfirm({ title: 'Утвердить отчёт?', message: 'Редактирование будет заблокировано.', confirmText: 'Утвердить' })) return
+  try {
+    const { item } = await http.post<{ item: DailyReport }>(reportUrl(r) + '/state', { state, note, expectedVersion: r.updatedAt })
+    store.reports = store.reports.map(old => old.id === item.id ? item : old)
+    if (viewingReport.value === r) store.viewingReport = item
+  } catch (error) { store.archiveError = describeError(error, 'Не удалось изменить статус') }
+}
 
 watch(
   [() => access.isReady, canEdit, mode],
@@ -81,25 +151,21 @@ const plainText = computed(() => {
 })
 
 async function onSubmit(draft: DailyReportDraft) {
-  if (await store.saveReport(draft)) formSeed.value = null
+  if (await store.saveReport(draft)) {
+    formSeed.value = null
+  }
 }
 
-async function copyYesterday() {
-  if (!selectedObjectId.value) return
-  const today = todayIso()
-  const prev = await store.getPreviousForObject(selectedObjectId.value, today)
-  if (!prev) {
-    if (!store.saveError) store.saveError = 'Нет предыдущего отчёта по этому объекту'
-    return
-  }
-  formSeed.value = {
-    ...prev,
-    date: today,
-    id: 'draft',
-    createdAt: '',
-    updatedAt: '',
-    storagePath: '',
-  }
+async function toggleTrust() {
+  if(!session.user) return
+  const message = store.trusted ? 'Очередь и черновики будут удалены с устройства.' :
+    'На 7 дней в этом браузере останутся объекты, черновики и очередь. Данные доступны пользователям устройства. Не включайте на общем ПК.'
+  if(!await askConfirm({title:store.trusted?'Удалить локальные данные?':'Доверять устройству?',message,confirmText:'Подтвердить'})) return
+  try {
+    if(store.trusted) clearOffline()
+    else trustDevice(session.user.id,store.active)
+    store.refreshQueue()
+  } catch {store.saveError='Хранилище браузера недоступно'}
 }
 
 const workspace = ref<HTMLElement | null>(null)
@@ -133,6 +199,20 @@ function changeObject() {
       </template>
     </PageHeader>
 
+    <div v-if="canEdit" class="toolbar sync">
+      <button type="button" :disabled="!store.trusted && (status!=='ready' || !store.active.length)" @click="toggleTrust">{{store.trusted?'Доверенное устройство · отключить':'Работа без сети'}}</button>
+      <details v-if="store.queue.length">
+        <summary role="status">Не отправлен отчёт · В очереди {{store.queue.length}}</summary>
+        <div v-for="d in store.queue" :key="d.operationId">
+          {{store.active.find(o=>o.id===d.objectId)?.name || d.objectId}} · {{d.date}}
+          <UiButton :disabled="saving" @click="store.cancelQueued(d)">Отменить отправку</UiButton>
+          <p v-if="d.operationId && store.queueErrors[d.operationId]" class="alert" role="alert">
+            {{ store.queueErrors[d.operationId] }}
+          </p>
+        </div>
+        <UiButton :disabled="saving" @click="store.flush()">Повторить</UiButton>
+      </details>
+    </div>
     <UiState
       v-if="status === 'loading'"
       kind="loading"
@@ -154,6 +234,7 @@ function changeObject() {
     <div v-else class="layout" :class="{ 'layout--has-object': selectedObject }">
       <aside class="objects" aria-label="Объекты">
         <div class="objects__search">
+          <RouterLink v-if="route.query.missing" to="/reports">Пропуски за {{ startDate }} · Сбросить</RouterLink>
           <UiInput
             :model-value="searchDraft"
             label="Поиск объекта"
@@ -163,8 +244,8 @@ function changeObject() {
         </div>
         <div :ref="objectPager.bindFit" class="objects__list" :aria-busy="searching">
           <p v-if="searchError" class="alert" role="alert">{{ searchError }}</p>
-          <p v-else-if="objects.length === 0" class="objects__empty" role="status">
-            Ничего не найдено
+          <p v-else-if="filtered.length === 0" class="objects__empty" role="status">
+            {{ route.query.missing ? 'Нет доступных объектов с пропусками. Проверьте активность задач Битрикс.' : 'Ничего не найдено' }}
           </p>
           <button
             v-for="obj in objectPager.pageItems"
@@ -214,8 +295,11 @@ function changeObject() {
             <h2>Отчёт записан</h2>
             <p>
               {{ lastSaved.date }} · {{ objectTitle }} ·
-              <code>{{ lastSaved.storagePath }}</code>
+              {{ lastSaved.authorName }}
             </p>
+            <p v-if="lastSaved.delivery === 'sent'">Комментарий отправлен в Битрикс24</p>
+            <p v-else-if="lastSaved.delivery === 'pending'">Проверьте статус отправки в архиве</p>
+            <p v-if="saveError"  class="alert" role="alert">{{ saveError }}</p>
             <div class="success__actions">
               <UiButton variant="primary" @click="store.lastSaved = null">Ещё отчёт</UiButton>
               <UiButton variant="ghost" @click="store.openSavedInArchive()">Открыть в архиве</UiButton>
@@ -226,11 +310,13 @@ function changeObject() {
             :object-id="selectedObject.id"
             :object-title="objectTitle"
             :works="selectedObject.works ?? []"
+            :reports="store.reports"
+            :start-date="startDate"
             :initial="formSeed"
             :saving="saving"
             :error="saveError"
             @submit="onSubmit"
-            @copy-yesterday="copyYesterday"
+            @open-report="openReport"
             @cancel="changeObject"
           />
         </template>
@@ -282,13 +368,10 @@ function changeObject() {
                 <h2>Отчёт за {{ viewingReport.date }}</h2>
                 <div class="toolbar">
                   <UiButton
-                    v-if="canEdit"
+                    v-if="canEdit && store.active.some(o=>o.id===selectedObjectId) && !['review','approved'].includes(viewingReport.state ?? '')"
                     variant="ghost"
                     size="sm"
-                    @click="
-                      store.setMode('create');
-                      formSeed = viewingReport
-                    "
+                    @click="editReport(viewingReport)"
                   >
                     Редактировать
                   </UiButton>
@@ -301,7 +384,31 @@ function changeObject() {
                   </UiButton>
                 </div>
               </div>
-              <p class="storage">Хранение: <code>{{ viewingReport.storagePath }}</code></p>
+              <p>{{ states[viewingReport.state ?? 'saved'] }} · {{ viewingReport.changedBy || viewingReport.authorName }}
+                · {{ new Date(viewingReport.updatedAt).toLocaleString('ru-RU') }} {{ viewingReport.reviewNote }}</p>
+              <div class="toolbar">
+                <UiButton v-if="canEdit && !['review','approved'].includes(viewingReport.state ?? '')" @click="decide(viewingReport, 'review')">На проверку</UiButton>
+                <template v-if="canEdit && (selectedObject.reviewer ? session.user?.id === selectedObject.reviewer : session.user?.role === 'admin') && viewingReport.state === 'review'">
+                  <UiButton @click="decide(viewingReport, 'approved')">Утвердить</UiButton>
+                  <UiInput label="Причина возврата" v-model="reason" />
+                  <UiButton :disabled="!reason.trim()" @click="decide(viewingReport, 'returned')" >Вернуть</UiButton>
+                </template>
+              </div>
+              <p v-if="viewingReport.delivery === 'failed'" class="alert" role="alert">
+                Отправка в Битрикс24 не подтверждена
+                <UiButton v-if="canEdit && viewingReport.deliveryKey" @click="retryDelivery(viewingReport)">Повторить отправку</UiButton>
+              </p>
+              <p v-else-if="viewingReport.delivery === 'sent'">Комментарий отправлен в Битрикс24</p>
+              <p v-else-if="viewingReport.delivery === 'pending'">Ожидается подтверждение Битрикс24</p>
+              <details @toggle="versions(viewingReport)">
+                <summary>История изменений</summary>
+                <p v-if="!history.length">Нет предыдущих версий</p>
+                <details v-for="r in history" :key="r.updatedAt">
+                  <summary>{{ new Date(r.updatedAt).toLocaleString('ru-RU') }} · {{ r.changedBy || r.authorName }} · {{ states[r.state ?? 'saved'] }}</summary>
+                  <p>{{ r.reviewNote }}</p>
+                  <pre class="report-content">{{ formatReportPlainText(r, objectTitle) }}</pre>
+                </details>
+              </details>
               <pre class="report-content">{{ plainText }}</pre>
             </div>
           </div>
@@ -312,6 +419,8 @@ function changeObject() {
 </template>
 
 <style scoped>
+.sync { max-height: 25dvh; overflow:auto; align-items:center; }
+.sync button,.sync summary {background:transparent;color:var(--text-link);cursor:pointer;border:0;padding:6px;}
 .page {
   display: flex;
   flex-direction: column;

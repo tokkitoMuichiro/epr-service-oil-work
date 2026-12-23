@@ -32,6 +32,7 @@ import {
   isRepairStale,
   isValidPlate,
   matchesEquipmentQuery,
+  maintenanceDue,
   mergeEquipmentPatch,
   normalizeConditionNote,
   normalizeEquipmentFields,
@@ -434,4 +435,13 @@ describe('equipment remarks and repair states', () => {
     assert.equal(isRepairStale(staleItem, [], sevenDays), true)
     assert.equal(isRepairStale({ ...staleItem, condition: 'REPAIRED' }, [], sevenDays), false)
   })
+})
+
+it('контролирует срок ближайшего ТО и поверки серийной позиции', () => {
+  const asset = item({ serviceDue: '2026-10-20', calibrationDue: '2026-11-25' })
+  assert.equal(maintenanceDue(asset, '2026-09-19'), null)
+  assert.equal(maintenanceDue(asset, '2026-09-20'), 'soon')
+  assert.equal(maintenanceDue(asset, '2026-10-21'), 'overdue')
+  assert.equal(mergeEquipmentPatch(asset, { name: 'Тестер' }).serviceDue, asset.serviceDue)
+  assert.equal(mergeEquipmentPatch(asset, { serviceDue: '' }).serviceDue, '')
 })

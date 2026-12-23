@@ -154,7 +154,7 @@ function subscribe() {
   subscribers += 1
   if (subscribers > 1) return
 
-  // Fresh shell mount (login / app open): re-toast all currently unread items.
+  let initialInbox = true
   toastSeenIds.value = new Set()
   toastQueue.value = []
   for (const toast of [...activeToasts.value]) dismissToast(toast.id)
@@ -192,7 +192,10 @@ function subscribe() {
       const activeIds = new Set(list.map((item) => item.id))
       pruneRead(activeIds)
       dismissGoneToasts(activeIds)
-      enqueueToasts(list)
+      if (initialInbox || window.matchMedia('(max-width: 860px)').matches) {
+        for (const id of activeIds) markToastSeen(id)
+        initialInbox = false
+      } else enqueueToasts(list)
     },
     { immediate: true },
   )

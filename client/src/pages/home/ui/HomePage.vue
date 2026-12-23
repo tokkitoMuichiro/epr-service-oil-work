@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, type Component } from 'vue'
 import { RouterLink } from 'vue-router'
-import { daysBetweenIso } from '@shared/dates'
+import { addDaysIso, daysBetweenIso } from '@shared/dates'
 import { volumeLag, type OverviewObject } from '@shared/overview'
 import { PROGRESS_LABEL, PROGRESS_TONE, type ProgressTone } from '@shared/schedule'
-import { useAccessStore } from '@/entities/role'
-import { formatDateRu } from '@/shared/lib/date'
+import { useAccessStore, useRoleStore } from '@/entities/role'
+import { formatDateRu, formatDateTimeRu } from '@/shared/lib/date'
 import {
   IconAlert,
   IconCalendar,
@@ -22,6 +22,7 @@ import {
   UiState,
 } from '@/shared/ui'
 import { useOverview } from '../model/use-overview'
+import Tasks from '@/widgets/app-shell/ui/Tasks.vue'
 import MiniSchedule from './MiniSchedule.vue'
 import OverviewPanel from './OverviewPanel.vue'
 
@@ -46,6 +47,7 @@ const BADGE_OF_TONE: Record<ProgressTone, string> = {
 }
 
 const access = useAccessStore()
+const role = useRoleStore()
 const { data, status, errorText, load, objects, inWork, lagging, missing, events } = useOverview()
 
 onMounted(() => {
@@ -54,22 +56,31 @@ onMounted(() => {
 
 const canReports = computed(() => access.canView('reports'))
 
+const yesterday = computed(() => data.value ? addDaysIso(data.value.today, -1) : '')
+const missingUrl = computed(() => {
+  const params = new URLSearchParams({ date: yesterday.value })
+  for (const item of missing.value) params.append('missing', item.objectId)
+  return '/reports?' + params.toString()
+})
+function reportLink(object: OverviewObject) {
+  return canReports.value ? { path: '/reports', query: { object: object.objectId, date: yesterday.value } } : objectLink(object)
+}
 const kpis = computed<Kpi[]>(() => {
   const d = data.value
   if (!d) return []
   const list: Kpi[] = []
   if (objects.value) {
     list.push(
-      { id: 'work', label: 'Объектов в работе', value: inWork.value.length, hint: `активных всего: ${objects.value.length}`, tone: 'info', icon: IconContracts, to: '/contracts' },
-      { id: 'lag', label: 'Отстают от графика', value: lagging.value.length, hint: 'по срокам или объёму', tone: 'bad', icon: IconAlert, to: '/contracts' },
-      { id: 'reports', label: 'Нет отчёта за вчера', value: missing.value.length, hint: `из ${inWork.value.length} в работе`, tone: 'warn', icon: IconReports, to: canReports.value ? '/reports' : null },
+      { id: 'work', label: 'Объектов в работе', value: inWork.value.length, hint: `активных всего: ${objects.value.length}`, tone: 'info', icon: IconContracts, to: '/contracts?mode=list&filter=work' },
+      { id: 'lag', label: 'Отстают от графика', value: lagging.value.length, hint: 'по срокам или объёму', tone: 'bad', icon: IconAlert, to: '/contracts?mode=list&filter=lag' },
+      { id: 'reports', label: 'Нет отчёта за вчера', value: missing.value.length, hint: `из ${inWork.value.length} в работе`, tone: 'warn', icon: IconReports, to: canReports.value && missing.value.length ? missingUrl.value : null },
     )
   }
   if (d.equipment) {
-    list.push({ id: 'incoming', label: 'Ждут принятия', value: d.equipment.incoming, hint: 'передачи оборудования вам', tone: 'warn', icon: IconEquipment, to: '/equipment/mine' })
+    list.push({ id: 'incoming', label: 'Ждут принятия', value: d.equipment.incoming, hint: 'передачи оборудования вам', tone: 'warn', icon: IconEquipment, to: '/equipment/mine?filter=incoming' })
   }
   if (d.documents) {
-    list.push({ id: 'docs', label: 'Документы просрочены', value: d.documents.expired, hint: `истекают за 30 дней: ${d.documents.expiring}`, tone: 'bad', icon: IconPersonnel, to: '/personnel' })
+    list.push({ id: 'docs', label: 'Сотрудники с просрочками', value: d.documents.expired, hint: `просрочено документов: ${d.documents.expiredDocuments}`, tone: 'bad', icon: IconPersonnel, to: '/personnel?filter=expired' })
   }
   if (d.training) {
     list.push({
@@ -101,11 +112,33 @@ const equipmentRows = computed(() => {
   const e = data.value?.equipment
   if (!e) return []
   return [
-    { label: 'Ждут вашего принятия', value: e.incoming, tone: 'warn', to: '/equipment/mine' },
-    { label: 'Карточки на исправление', value: e.needsFix, tone: 'bad', to: '/equipment/mine' },
-    { label: 'Карточки на проверке', value: e.pendingReview, tone: 'warn', to: '/equipment' },
-    { label: 'Требуют ремонта', value: e.needsRepair, tone: 'bad', to: '/equipment' },
+    { label: 'Ждут вашего принятия', value: e.incoming, tone: 'warn', to: '/equipment/mine?filter=incoming' },
+    { label: 'Карточки на исправление', value: e.needsFix, tone: 'bad', to: '/equipment?filter=fix' },
+    { label: 'Карточки на проверке', value: e.pendingReview, tone: 'warn', to: '/equipment?filter=review' },
+    { label: 'Требуют ремонта', value: e.needsRepair, tone: 'bad', to: '/equipment?filter=repair' },
   ].filter((row) => row.value > 0)
+})
+
+const tasks = computed(() => {
+  const d = data.value
+  if (!d) return []
+  const priorities = {
+    master: ['reports', 'incoming', 'lag'], storekeeper: ['incoming', 'equipment'],
+    safety_engineer: ['docs', 'training'], office: ['docs', 'lag'], admin: ['review', 'lag', 'docs'],
+  }[role.currentRole]
+  const tasks = [
+    ...(d.reportTasks ?? []).map(t => ({
+      id: 'review', label: [t.action, t.name, formatDateRu(t.date)].join(' · '),
+      to: { path: '/reports', query: { object: t.objectId, date: t.date, archive: '1' } },
+    })),
+    ...kpis.value.flatMap(k => k.id !== 'work' && k.id !== 'incoming' && k.to && k.value > 0
+      ? [{ id: k.id, label: k.label + ' · ' + k.value, to: k.to }] : []),
+    ...equipmentRows.value.map(row => ({
+      id: row.to.includes('incoming') ? 'incoming' : 'equipment', label: row.label + ' · ' + row.value, to: row.to,
+    })),
+  ]
+  const rank = (id: string) => priorities.includes(id) ? priorities.indexOf(id) : priorities.length
+  return tasks.sort((a,b) => rank(a.id) - rank(b.id))
 })
 
 const hiddenAlerts = computed(() => {
@@ -164,7 +197,18 @@ const description = computed(() =>
     </UiState>
 
     <template v-else-if="data">
-      <nav v-if="kpis.length" class="kpis" aria-label="Ключевые показатели">
+      <Tasks />
+      <details v-if="tasks.length || data.recent?.length" class="tasks">
+        <summary>Требуют внимания · {{ role.currentRoleLabel }} · {{ tasks.length }}</summary>
+        <RouterLink v-for="(task,index) in tasks" :key="index" class="row" :to="task.to">
+          {{ task.label }} <span aria-hidden="true">→</span>
+        </RouterLink>
+        <h3 v-if="data.recent?.length">Последние изменения</h3>
+        <RouterLink v-for="(event, i) in data.recent" :key="event.at+i" :to="event.to" class="row">
+          {{ formatDateTimeRu(event.at) }} · {{ event.label }}
+        </RouterLink>
+      </details>
+      <nav v-if="kpis.length"  class="kpis" aria-label="Ключевые показатели">
         <component
           :is="kpi.to ? RouterLink : 'div'"
           v-for="kpi in kpis"
@@ -249,14 +293,14 @@ const description = computed(() =>
             :icon="IconReports"
             :count="missing.length"
             tone="warn"
-            :to="canReports ? '/reports' : undefined"
-            link-text="Заполнить"
+            :to="canReports && missing.length ? missingUrl : undefined"
+            :link-text="access.can('reports_edit') ? 'Заполнить' : 'К отчётам'"
             :is-empty="!missing.length"
-            empty-text="По всем объектам в работе есть отчёт за вчера."
+            empty-text="За вчера по графику пропусков нет."
           >
             <ul class="list">
               <li v-for="object in missing.slice(0, LIST_LIMIT)" :key="object.objectId">
-                <RouterLink :to="objectLink(object)" class="row">
+                <RouterLink :to="reportLink(object)" class="row">
                   <span class="row__text">
                     <strong :title="object.name">{{ object.name }}</strong>
                     <small>{{ lastReportText(object) }}</small>
@@ -320,7 +364,7 @@ const description = computed(() =>
           >
             <ul class="list">
               <li v-for="alert in data.documents.alerts" :key="alert.workerId">
-                <div class="row row--static">
+                <RouterLink class="row" :to="{ path: '/personnel', query: { worker: alert.workerId } }">
                   <UiAvatar :name="alert.fullName" />
                   <span class="row__text">
                     <strong :title="alert.fullName">{{ alert.fullName }}</strong>
@@ -329,7 +373,7 @@ const description = computed(() =>
                   <span class="ui-badge" :class="alert.state === 'expired' ? 'ui-badge--bad' : 'ui-badge--warn'">
                     {{ alert.state === 'expired' ? 'Просрочен' : 'Истекает' }}
                   </span>
-                </div>
+                </RouterLink>
               </li>
             </ul>
             <p v-if="hiddenAlerts" class="more">И ещё {{ hiddenAlerts }} — в разделе «Персонал».</p>
@@ -385,6 +429,9 @@ const description = computed(() =>
 </template>
 
 <style scoped>
+.tasks { padding: 10px 14px; background: var(--surface-card); border: 1px solid var(--border-subtle); }
+.tasks summary { font-size: 14px; color: var(--text-link); font-weight: 600; cursor: pointer; }
+.tasks .row { padding-block: 12px; }
 .overview {
   display: flex;
   flex-direction: column;

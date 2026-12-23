@@ -14,3 +14,4 @@ export {
   type DronePeriod,
   type ReportsMode,
 } from './model/types'
+export { cached, clearOffline, enqueue, storageFor, trustDevice } from './model/offline'

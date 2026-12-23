@@ -817,7 +817,7 @@ export function testingMark(statuses: Pick<ProgramStatus, 'result'>[]): TestingM
   return statuses.some((s) => s.result === 'expiring') ? 'expiring' : 'passed'
 }
 
-export type KnowledgeIssueKind = 'failed' | 'expired'
+export type KnowledgeIssueKind = 'failed' | 'expired' | 'missing' | 'expires'
 
 export interface KnowledgeIssue {
   workerId: string
@@ -860,7 +860,7 @@ export function knowledgeCompliance(
 }
 
 export function describeKnowledgeIssue(issue: KnowledgeIssue): string {
-  const when = issue.kind === 'failed' ? 'не сдана' : 'просрочена'
+  const when = {failed:'не сдана',expired:'просрочена',missing:'отсутствует',expires:'истекает до окончания работ'}[issue.kind]
   return `${issue.workerName} — ${issue.programName} — проверка ${when}`
 }
 

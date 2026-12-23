@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { http } from '@/shared/api'
+import { todayIso } from '@shared/dates'
+import { overviewObjects, isLagging, isInWork, volumeLag } from '@shared/overview'
+import { PROGRESS_LABEL } from '@shared/schedule'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { useBrigadesStore, type AssignmentDraft, type BrigadeAssignment } from '@/entities/brigade'
@@ -23,6 +27,7 @@ import { WorkFormDialog } from '@/features/work-form'
 import { formatShortRange } from '@/shared/lib/date'
 import { IconChevron, IconClose, IconContracts, IconSearch, PageHeader, UiButton, UiState, askConfirm } from '@/shared/ui'
 import { ContractsSchedule } from '@/widgets/contracts-schedule'
+import SiteCard from './SiteCard.vue'
 import ContractList from './ContractList.vue'
 
 const store = useContractsStore()
@@ -37,6 +42,24 @@ const canEdit = computed(() => access.can('contracts_edit'))
 const route = useRoute()
 const router = useRouter()
 
+const listMode = computed(() => route.query.mode === 'list')
+const leads = ref<Record<string,string>>({})
+const leadError = ref(false)
+watch(listMode, async visible => {
+  if (!visible) return
+  leadError.value = false
+  try { leads.value = await http.get('/operations/leads') }
+  catch { leadError.value = true }
+}, { immediate:true })
+const summaries = computed(() => overviewObjects(items.value, reportDays.value, todayIso())
+  .filter(o => route.query.filter === 'lag' ? isLagging(o) : route.query.filter === 'work' ? isInWork(o) : true)
+  .sort((a,b) => a.plannedEnd.localeCompare(b.plannedEnd)))
+function showSchedule(id: string, contractId: string) {
+  view.value = 'active'
+  store.selectObject(id, contractId)
+  void router.push({ query: {} })
+}
+watch(() => route.query.object, id => { if (id) openLinkedObject() })
 const preferredScale = ref<'week' | 'month' | 'year' | null>(null)
 
 onMounted(async () => {
@@ -51,7 +74,11 @@ function openLinkedObject() {
   const objectId = typeof route.query.object === 'string' ? route.query.object : ''
   if (objectId) {
     const contract = items.value.find((c) => c.objects.some((o) => o.id === objectId))
-    if (contract) store.selectObject(objectId, contract.id)
+    if (contract) {
+      const object = contract.objects.find(o => o.id === objectId)
+      if (object) view.value = isObjectArchived(contract, object) ? 'archive' : 'active'
+      store.selectObject(objectId, contract.id)
+    }
   }
   if (objectId || preferredScale.value) void router.replace({ query: {} })
 }
@@ -108,6 +135,7 @@ watch(viewContracts, () => {
 function setView(next: 'active' | 'archive') {
   info.value = ''
   view.value = next
+  if (listMode.value) void router.push({ query: {} })
 }
 
 const pickerValue = computed(() => {
@@ -372,6 +400,7 @@ const isDialogOpen = computed(
             Архив <span class="ui-segmented__count">{{ counts.archive }}</span>
           </button>
         </div>
+        <RouterLink class="view-link" :to="{ query: listMode ? {} : { mode: 'list' } }">{{ listMode ? 'График' : 'Список объектов' }}</RouterLink>
       </template>
     </PageHeader>
 
@@ -413,7 +442,25 @@ const isDialogOpen = computed(
       <UiButton v-if="canEdit" variant="primary" @click="openCreateContract">Создать контракт</UiButton>
     </UiState>
 
-    <div v-else class="layout" :class="{ 'layout--collapsed': isListHidden }">
+    <section v-else-if="listMode" class="object-list">
+      <nav class="quick-links" aria-label="Объекты по статусу">
+        <RouterLink v-for="f in [{id:'',label:'Все активные'},{id:'work',label:'В работе'},{id:'lag',label:'Отстают'}]"
+          :key="f.id" :class="{ chosen: f.id === (route.query.filter || '') }"
+          :to="{ query: { mode: 'list', filter: f.id || undefined } }">{{ f.label }}</RouterLink>
+      </nav>
+      <p v-if="!summaries.length">Нет объектов по выбранному фильтру.</p>
+      <article v-for="o in summaries" :key="o.objectId" class="object-card">
+        <button class="view-link" @click="showSchedule(o.objectId, o.contractId)">{{ o.name }} · {{ o.location }} →</button>
+        <span>{{ o.contractName }} · Ответственный — {{ leadError ? 'нет связи' : leads[o.objectId] || 'не назначен' }}</span>
+        <span>{{ PROGRESS_LABEL[o.state] }} · Срок {{ o.plannedEnd }}</span>
+        <span v-if="o.progress">План {{ o.progress.expected }}% · Факт {{ o.progress.actual }}%
+          <strong v-if="volumeLag(o)"> · Отставание {{ volumeLag(o) }} п. п.</strong>
+        </span>
+        <span v-if="o.forecast">Прогноз {{ o.forecast }} при одной смене в день по темпу последних смен</span>
+        <RouterLink v-if="access.canView('reports') && isInWork(o)" :to="{ path: '/reports', query: { object: o.objectId } }">Отчёты →</RouterLink>
+      </article>
+    </section>
+    <div v-else class="layout"  :class="{ 'layout--collapsed': isListHidden }">
       <label class="picker">
         <select class="ui-control" aria-label="Договор и объект" :value="pickerValue" @change="onPick">
           <option value="all">{{ isArchive ? 'Весь архив' : 'Сводный график — все договоры' }}</option>
@@ -467,6 +514,9 @@ const isDialogOpen = computed(
       </aside>
 
       <div class="detail">
+        <SiteCard v-if="selectedObject" :key="selectedObject.id" :object="selectedObject" :days="reportDays" />
+        <RouterLink v-if="selectedObject?.actualStart && !selectedObject.actualEnd && access.canView('reports')"
+          class="view-link" :to="{ path: '/reports', query: { object: selectedObject.id } }">Отчёты объекта →</RouterLink>
         <ContractsSchedule
           :contracts="viewContracts"
           :contract="viewContract"
@@ -553,6 +603,15 @@ const isDialogOpen = computed(
 </template>
 
 <style scoped>
+.view-link { color: var(--accent); cursor: pointer; font-weight: 600; padding: 8px; display: inline-block; }
+.object-list { overflow: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.object-list .quick-links { min-height: 50px; }
+.object-list .object-card { flex: none; }
+.object-card .view-link { background: transparent; border: 0; color: var(--text-link); }
+@media(max-width: 480px) { .view-link { font-size: 12px; padding: 4px; align-self: center; } }
+.object-card { background: var(--surface-card); display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border-subtle); }
+.object-card button { text-align: left; padding: 0; }
+@media(min-width: 861px) { .object-card { grid-template-columns: 1.5fr 1fr 1fr; align-items: center; } }
 .page {
   display: flex;
   flex-direction: column;

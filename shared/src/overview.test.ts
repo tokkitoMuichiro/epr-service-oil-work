@@ -5,6 +5,7 @@ import type { EquipmentItem, EquipmentPerson, Transfer } from './equipment.js'
 import {
   documentOverview,
   equipmentOverview,
+  forecastFinish,
   isLagging,
   laggingObjects,
   missingReports,
@@ -136,10 +137,12 @@ describe('lagging objects', () => {
 })
 
 describe('missingReports', () => {
-  it('lists objects in work without a report for yesterday or today', () => {
+  it('lists objects in work without a report for yesterday', () => {
     const list = missingReports(
       [
         summary({ objectId: 'yesterday', lastReport: '2026-10-12' }),
+        summary({ objectId: 'today-only', lastReport: TODAY, reportDays: [TODAY] }),
+        summary({ objectId: 'both', lastReport: TODAY, reportDays: ['2026-10-12', TODAY] }),
         summary({ objectId: 'old', lastReport: '2026-10-01' }),
         summary({ objectId: 'never' }),
         summary({ objectId: 'started-today', actualStart: TODAY }),
@@ -147,7 +150,7 @@ describe('missingReports', () => {
       ],
       TODAY,
     )
-    assert.deepEqual(list.map((o) => o.objectId), ['never', 'old'])
+    assert.deepEqual(list.map((o) => o.objectId), ['never', 'old', 'today-only'])
   })
 })
 
@@ -268,4 +271,21 @@ describe('documentOverview', () => {
       ],
     )
   })
+})
+
+it('прогноз учитывает темп по каждому виду работ и требует три смены', () => {
+  const days = ['2026-10-11','2026-10-12',TODAY].map(date => ({
+    date, objectId: 'o-1', volumes: { 'w-1': 10 }, workIds: ['w-1'],
+  }))
+  assert.equal(forecastFinish([work()], days, TODAY), '2026-10-20')
+  assert.equal(forecastFinish([work()], days.slice(1), TODAY), undefined)
+  assert.equal(forecastFinish([work(), work({ id: 'w-2' })], days, TODAY), undefined)
+})
+
+it('в понедельник проверяет отчёт за воскресенье даже при наличии сегодняшнего', () => {
+  const monday = '2026-10-12'
+  const data = [{ objects: [object({ actualStart: '2026-10-01' })] }] as Contract[]
+  const days = ['2026-10-11', monday].map(date => ({ date, objectId: 'o-1', volumes: {}, workIds: [] }))
+  assert.equal(missingReports(overviewObjects(data,days,monday),monday).length, 0)
+  assert.equal(missingReports(overviewObjects(data,days.slice(1),monday),monday).length, 1)
 })

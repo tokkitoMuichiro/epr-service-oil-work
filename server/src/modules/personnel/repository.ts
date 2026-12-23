@@ -81,7 +81,8 @@ export interface PersonnelDeps {
   /** Cancels active knowledge checks of a dismissed worker; returns how many were cancelled. */
   onFired?: (workerId: string) => number
   /** Failed / expired knowledge checks for brigade members (training module). */
-  knowledgeIssues?: (memberIds: string[]) => KnowledgeIssue[]
+  includeSupervisors?: (id:string) => boolean
+  knowledgeIssues?: (memberIds: string[], objectId:string, to:string) => KnowledgeIssue[]
 }
 
 export interface AssignmentActor {
@@ -280,8 +281,10 @@ export function createPersonnelRepository(contracts: ContractsRepository, storag
           `Период назначения выходит за плановые сроки объекта (${formatIsoDate(object.plannedStart)} — ${formatIsoDate(object.plannedEnd)})`,
         ]
       : []
-    const docIssues = assignmentCompliance(brigade, state.workers, object.requiredQualificationIds ?? [], draft)
-    const knowledgeIssues = deps.knowledgeIssues?.(brigade.memberIds) ?? []
+    const memberIds = deps.includeSupervisors?.(object.id)
+      ? [...new Set([...brigade.memberIds, ...brigade.masterIds, ...brigade.foremanIds])] : brigade.memberIds
+    const docIssues = assignmentCompliance({memberIds}, state.workers, object.requiredQualificationIds ?? [], draft)
+    const knowledgeIssues = deps.knowledgeIssues?.(memberIds,object.id,draft.to) ?? []
     if (!docIssues.length && !knowledgeIssues.length) return { item: draft, warnings }
 
     const comment = trimmed(body.overrideComment)

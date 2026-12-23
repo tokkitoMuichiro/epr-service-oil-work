@@ -19,6 +19,7 @@ export interface VolumeProgress {
 }
 
 export interface OverviewObject {
+  reportExpectedYesterday?: boolean
   contractId: string
   contractName: string
   objectId: string
@@ -31,7 +32,8 @@ export interface OverviewObject {
   state: ProgressState
   progress: VolumeProgress | null
   lastReport: string | null
-  /** Report days inside the overview window. */
+  forecast?: string
+  /** Report days inside the overview window plus yesterday. */
   reportDays: string[]
 }
 
@@ -58,6 +60,7 @@ export interface DocumentAlert {
 }
 
 export interface OverviewDocuments {
+  expiredDocuments: number
   expired: number
   expiring: number
   alerts: DocumentAlert[]
@@ -66,6 +69,8 @@ export interface OverviewDocuments {
 /** Each block is `null` when the role cannot see the module. */
 export interface Overview {
   today: string
+  recent?: { at: string; label: string; to: string }[]
+  reportTasks: { objectId: string; date: string; name: string; action: string }[]
   window: DateSpan
   objects: OverviewObject[] | null
   equipment: OverviewEquipment | null
@@ -100,6 +105,25 @@ export function overviewWindow(today: string): DateSpan {
   return { from: week.start, to: week.end }
 }
 
+// Estimate in calendar days at the mean rate of the last seven recorded shifts.
+// Suppress the estimate when any unfinished work lacks recent measurable progress.
+export function forecastFinish(works: Pick<WorkItem, 'id' | 'plannedVolume' | 'actualVolume'>[], days: ReportDay[], today: string) {
+  if (days.length < 3 || !works.length) return undefined
+  const recent = [...days].sort((a,b) => b.date.localeCompare(a.date)).slice(0,7)
+  if (!recent[0] || recent[0].date < addDaysIso(today, -7)) return undefined
+  let shifts = 0
+  for (const w of works) {
+    if (!(w.plannedVolume > 0)) return undefined
+    const volume = (rows: ReportDay[]) => rows.reduce((sum,d) => sum + (d.volumes[w.id] ?? 0), 0)
+    const left = w.plannedVolume - Math.max(w.actualVolume, volume(days))
+    if (left <= 0) continue
+    const rate = volume(recent) / recent.length
+    if (rate <= 0) return undefined
+    shifts = Math.max(shifts, Math.ceil(left / rate))
+  }
+  return shifts > 0 && shifts < 3650 ? addDaysIso(today, shifts) : undefined
+}
+
 /** Active (not archived, not finished) objects with planned dates. */
 export function overviewObjects(contracts: Contract[], reportDays: ReportDay[], today: string): OverviewObject[] {
   const window = overviewWindow(today)
@@ -124,9 +148,10 @@ export function overviewObjects(contracts: Contract[], reportDays: ReportDay[], 
           ...(object.actualStart ? { actualStart: object.actualStart } : {}),
           ...(object.actualEnd ? { actualEnd: object.actualEnd } : {}),
           state: progressState(object, today),
+          forecast: forecastFinish(object.works, days, today),
           progress: volumeProgress(object.works, reported, today),
           lastReport: dates.length ? dates[dates.length - 1] : null,
-          reportDays: dates.filter((d) => d >= window.from),
+          reportDays: dates.filter((d) => d >= window.from || d === addDaysIso(today, -1)),
         }
       }),
   )
@@ -152,11 +177,11 @@ export function isInWork(object: Pick<OverviewObject, 'actualStart' | 'actualEnd
   return Boolean(object.actualStart && !object.actualEnd)
 }
 
-/** Objects in work since before yesterday without a report for yesterday or today; oldest report first. */
+/** Objects already in work yesterday missing that specific date; oldest report first. */
 export function missingReports(objects: OverviewObject[], today: string): OverviewObject[] {
   const yesterday = addDaysIso(today, -1)
   return objects
-    .filter((o) => isInWork(o) && o.actualStart! <= yesterday && (o.lastReport ?? '') < yesterday)
+    .filter((o) => isInWork(o) && o.reportExpectedYesterday !== false && o.actualStart! <= yesterday && o.lastReport !== yesterday && !o.reportDays.includes(yesterday))
     .sort((a, b) => (a.lastReport ?? '').localeCompare(b.lastReport ?? '') || a.name.localeCompare(b.name, 'ru'))
 }
 
@@ -196,6 +221,8 @@ export function documentOverview(workers: Pick<Worker, 'id' | 'fullName' | 'empl
     return [{ workerId: worker.id, fullName: worker.fullName, state: first.state, expiresAt: first.expiresAt }]
   })
   return {
+    expiredDocuments: workers.filter(w => w.employment !== 'fired').reduce((n,w) =>
+      n + w.documents.filter(d => trainingDocState(d.expiresAt, today) === 'expired').length, 0),
     expired: alerts.filter((a) => a.state === 'expired').length,
     expiring: alerts.filter((a) => a.state === 'expiring').length,
     alerts: alerts.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt)).slice(0, limit),

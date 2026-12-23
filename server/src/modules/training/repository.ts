@@ -1089,10 +1089,10 @@ export function createTrainingRepository(storage: Storage, disk: TrainingStorage
       return this.importTestQuestions(actor, testId, { questions: importedQuestions(file, fileName) })
     },
 
-    knowledgeIssuesFor(memberIds: string[]): KnowledgeIssue[] {
+    knowledgeIssuesFor(memberIds: string[], required: string[] = [], until = today()): KnowledgeIssue[] {
       settleAll()
       const workers = deps.workers().filter((w) => memberIds.includes(w.id))
-      return knowledgeCompliance(
+      const issues = knowledgeCompliance(
         { memberIds },
         workers,
         state.programs,
@@ -1100,6 +1100,19 @@ export function createTrainingRepository(storage: Storage, disk: TrainingStorage
         strippedAssignments(),
         today(),
       )
+      for (const worker of workers) {
+        if (worker.employment === 'fired' || !required.length) continue
+        const statuses = statusesOf(worker)
+        for (const programId of required) {
+          if (issues.some(i=>i.workerId===worker.id && i.programId===programId)) continue
+          const status = statuses.find(p=>p.programId===programId)
+          const programName = state.programs.find(p=>p.id===programId)?.name ?? programId
+          if (!status?.validRecord || (status.nextDueAt && status.nextDueAt < until)) {
+            issues.push({workerId:worker.id,workerName:worker.fullName,programId,programName,kind:status?.validRecord?'expires':'missing'})
+          }
+        }
+      }
+      return issues
     },
 
     summary(): TrainingSummary {

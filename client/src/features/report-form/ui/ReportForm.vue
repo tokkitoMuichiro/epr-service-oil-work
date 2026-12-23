@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { http } from '@/shared/api'
+import type { SiteView } from '@shared/operations'
+import { useRoleStore } from '@/entities/role'
 import { assignmentsApi, type CrewMember, type ObjectCrew } from '@/entities/brigade'
 import {
-  formatReportVolume,
+  storageFor, formatReportVolume,
   parseReportVolume,
   type DailyReport,
   type DailyReportDraft,
@@ -25,6 +28,9 @@ const props = withDefaults(
     objectTitle: string
     works?: ReportWorkOption[]
     initial?: DailyReport | null
+    reports: DailyReport[]
+    offlineId?: string
+    startDate?: string
     saving?: boolean
     error?: string
   }>(),
@@ -33,18 +39,19 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   submit: [draft: DailyReportDraft]
-  copyYesterday: []
+  openReport: [date: string]
   cancel: []
 }>()
 
+const session = useRoleStore()
 const step = ref(1)
 const formError = ref('')
 
 function emptyDraft(): DailyReportDraft {
   return {
     objectId: props.objectId,
-    date: todayIso(),
-    authorName: '',
+    date: props.startDate || todayIso(),
+    authorName: session.user?.fullName ?? '',
     workStartFrom: '08:00',
     workStartTo: '08:30',
     estimatedCompletion: '',
@@ -161,16 +168,103 @@ function applyInitial(report: DailyReport | null | undefined) {
   applyWorkRows(report.workItems)
 }
 
-watch(
-  () => [props.objectId, props.initial?.id, props.initial?.updatedAt] as const,
-  () => {
-    applyInitial(props.initial)
-    step.value = 1
-    formError.value = ''
-  },
-  { immediate: true },
-)
 
+const previous = computed(() => props.reports.filter(r => r.objectId === props.objectId && r.date < draft.date)
+  .sort((a,b) => b.date.localeCompare(a.date))[0])
+const existing = computed(() => props.reports.find(r => r.objectId === props.objectId && r.date === draft.date))
+const editing = computed(() => props.initial?.date === draft.date ? props.initial : null)
+const copying = ref(false)
+const sections = reactive({ staff: true, tools: true, stage: true, ppe: true, volumes: false, problems: false, danger: false })
+function copyPrevious() {
+  const r = previous.value
+  if (!r) return
+  if (sections.staff) {
+    draft.staffItr = r.staffItr
+    draft.staffForemen = r.staffForemen
+    draft.staffWorkers = r.staffWorkers
+  }
+  if (sections.tools) draft.techMeans = r.techMeans
+  if (sections.stage) draft.workStage = r.workStage
+  if (sections.ppe) draft.ppe = r.ppe
+  if (sections.volumes) {
+    draft.volumes = r.volumes
+    applyWorkRows(r.workItems)
+  }
+  if (sections.problems) draft.problems = r.problems
+  if (sections.danger) draft.dronePeriods = r.dronePeriods.map(p => ({ ...p }))
+  copying.value = false
+}
+
+function balance(row: WorkRow) {
+  const plan = props.works.find(w => w.id === row.itemId)?.plannedVolume
+  if (!plan || props.offlineId) return null
+  const before = props.reports.filter(r => r.objectId === props.objectId && r.date !== draft.date)
+    .flatMap(r => r.workItems).filter(w => w.itemId === row.itemId).reduce((n,w) => n + w.volume, 0)
+  const left = +(plan - before - (parseReportVolume(row.volume) || 0)).toFixed(4)
+  return { plan, before: +before.toFixed(4), left }
+}
+
+const savedHint = ref('')
+const owner = computed(()=>props.offlineId || session.user?.id || '')
+const prefix = computed(() => 'erp:shift:' + JSON.stringify([owner.value, props.objectId]))
+let restoring = false
+function restore(date: string) {
+  restoring = true
+  copying.value = false
+  savedHint.value = ''
+  formError.value = ''
+  step.value = 1
+  applyInitial(props.initial?.date === date ? props.initial : null)
+  draft.date = date
+  try {
+    const raw = storageFor(owner.value).getItem(prefix.value + ':' + date)
+    if (raw) {
+      const value = JSON.parse(raw)
+      if (value.version === editing.value?.updatedAt) {
+        Object.assign(draft, value.draft)
+        workRows.value = value.rows.map((row: WorkRow) => ({ ...row, key: blankWorkRow().key }))
+        step.value = value.step
+        savedHint.value = 'Восстановлен черновик смены'
+      } else savedHint.value = 'Версия отчёта изменилась. Прежний черновик не применён.'
+    }
+  } catch { savedHint.value = 'Не удалось восстановить черновик' }
+  finally { restoring = false }
+}
+watch(() => [props.objectId, props.initial, props.startDate] as const, () => {
+  let date = props.initial?.date || props.startDate
+  try { date ||= storageFor(owner.value).getItem(prefix.value) || undefined } catch { /* storage unavailable */ }
+  restore(date && isIsoDate(date) ? date : todayIso())
+}, { immediate: true })
+
+function changeDate(date: string) {
+  if (!isIsoDate(date) || date === draft.date) return
+  restore(date)
+  persist()
+}
+function persist() {
+  if (restoring || !owner.value || !isIsoDate(draft.date) || (existing.value && !editing.value)) return
+  try {
+    storageFor(owner.value).setItem(prefix.value + ':' + draft.date, JSON.stringify({
+      draft, rows: workRows.value, step: step.value, version: editing.value?.updatedAt,
+    }))
+    storageFor(owner.value).setItem(prefix.value, draft.date)
+    savedHint.value = 'Черновик сохранён · ' + new Date().toLocaleTimeString('ru-RU')
+  } catch { savedHint.value = 'Черновик не сохранён. Не закрывайте форму.' }
+}
+watch([draft, workRows, step], persist, { deep: true, flush: 'sync' })
+const assigned = ref('')
+watch(()=>[props.objectId,draft.date] as const, async ([id,date],_,onCleanup)=>{
+  let stale=false
+  onCleanup(()=>{stale=true})
+  assigned.value=''
+  if (props.offlineId||!isIsoDate(date)||!navigator.onLine) return
+  try {
+    const view = await http.get<SiteView>('/operations/sites/'+encodeURIComponent(id),{date})
+    if(stale) return
+    assigned.value=view.assets.filter(a=>view.plan.links.some(l=>l.id===a.id && l.from<=date && date<=l.to)).map(a=>a.name).join(', ')
+    if (!draft.techMeans && !editing.value && assigned.value) draft.techMeans=assigned.value
+  } catch { /* ручной ввод доступен без сети и без доступа к оборудованию */ }
+},{immediate:true})
 const crew = ref<ObjectCrew[]>([])
 const crewStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const crewError = ref('')
@@ -196,7 +290,7 @@ async function loadCrew(objectId: string, date: string) {
 watch(
   () => [props.objectId, draft.date] as const,
   ([objectId, date]) => {
-    if (isIsoDate(date)) void loadCrew(objectId, date)
+    if (!props.offlineId && isIsoDate(date)) void loadCrew(objectId, date)
   },
   { immediate: true },
 )
@@ -278,6 +372,12 @@ function prevStep() {
 }
 
 function onSubmit() {
+  if (props.saving || (existing.value && !editing.value)) return
+  if (workRows.value.some(row => (balance(row)?.left ?? 0) < 0) && !draft.problems.trim()) {
+    step.value = 4
+    formError.value = 'План превышен. Укажите причину в замечаниях.'
+    return
+  }
   for (let n = 1; n <= 4; n += 1) {
     const err = validateStep(n)
     if (err) {
@@ -289,6 +389,7 @@ function onSubmit() {
   formError.value = ''
   const payload: DailyReportDraft = {
     ...draft,
+    expectedVersion: editing.value?.updatedAt,
     objectId: props.objectId,
     dronePeriods: draft.dronePeriods.map((p: DronePeriod) => ({ ...p })),
     workItems: collectWorkItems(),
@@ -296,21 +397,38 @@ function onSubmit() {
   emit('submit', payload)
 }
 
-defineExpose({ applyInitial })
+
 </script>
 
 <template>
   <form class="report-form" @submit.prevent="onSubmit">
-    <div class="report-form__body">
+    <div class="report-form__body" :inert="saving">
     <div class="report-form__object">
       <span class="ui-overline">Объект</span>
       <strong>{{ objectTitle }}</strong>
     </div>
 
-    <div class="report-form__toolbar">
-      <UiButton type="button" variant="ghost" @click="emit('copyYesterday')">
-        Копировать вчерашний
-      </UiButton>
+    <div aria-live="polite">
+      <p v-if="existing && !editing" role="alert">
+        Отчёт за {{ draft.date }} уже существует. {{ existing.authorName }} · {{ new Date(existing.updatedAt).toLocaleString('ru-RU') }}
+        <UiButton type="button" @click="emit('openReport', draft.date)">Открыть в архиве</UiButton>
+      </p>
+      <p v-else-if="editing">Редактирование за {{ draft.date }}</p>
+      <small>{{ savedHint }}</small>
+    </div>
+    <div v-if="previous && (!existing || editing)">
+      <UiButton type="button" variant="ghost" @click="copying = !copying">Заполнить из предыдущего отчёта</UiButton>
+      <fieldset v-if="copying" class="copy-options">
+        <legend>{{ previous.date }} → {{ draft.date }}</legend>
+        <label><input type="checkbox" v-model="sections.staff"> Персонал</label>
+        <label><input type="checkbox" v-model="sections.tools"> Техника</label>
+        <label><input type="checkbox" v-model="sections.stage"> Этап</label>
+        <label><input type="checkbox" v-model="sections.ppe"> СИЗ</label>
+        <label><input type="checkbox" v-model="sections.volumes"> Объёмы за смену</label>
+        <label><input type="checkbox" v-model="sections.problems"> Замечания</label>
+        <label><input type="checkbox" v-model="sections.danger"> Периоды опасности</label>
+        <UiButton type="button" @click="copyPrevious">Заменить выбранные поля</UiButton>
+      </fieldset>
     </div>
 
     <div class="wizard" aria-live="polite">
@@ -322,7 +440,7 @@ defineExpose({ applyInitial })
 
     <div v-show="step === 1" class="step">
       <div class="row two">
-        <UiInput v-model="draft.date" label="Дата" type="date" required />
+        <UiInput :model-value="draft.date" @update:model-value="changeDate" :disabled="!!initial" label="Дата" type="date" required />
         <UiInput v-model="draft.authorName" label="Составил" placeholder="ФИО" />
       </div>
       <p class="block-title">1. Начало работ</p>
@@ -350,7 +468,8 @@ defineExpose({ applyInitial })
     </div>
 
     <div v-show="step === 2" class="step">
-      <div class="crew">
+      <p v-if="offlineId">Без сети укажите состав бригады вручную.</p>
+      <div v-else class="crew">
         <template v-if="crewStatus === 'loading'">Загрузка назначений бригад…</template>
         <template v-else-if="crewStatus === 'error'">
           <span class="crew__error">{{ crewError }}</span>
@@ -402,6 +521,7 @@ defineExpose({ applyInitial })
     </div>
 
     <div v-show="step === 3" class="step">
+      <UiButton v-if="assigned && assigned !== draft.techMeans" type="button" @click="draft.techMeans=assigned">Подставить назначенную технику</UiButton>
       <UiTextarea
         v-model="draft.techMeans"
         label="5. Используемые технические средства (с зав. номерами)"
@@ -434,6 +554,12 @@ defineExpose({ applyInitial })
             <IconClose :size="18" />
           </UiButton>
         </div>
+        <template v-for="row in workRows" :key="row.key">
+          <p v-if="balance(row)">{{ works.find(w => w.id === row.itemId)?.title }} · План {{ balance(row)?.plan }},
+            другие смены {{ balance(row)?.before }}, остаток после смены {{ balance(row)?.left }} {{ unitOf(row.itemId) }}
+            <strong v-if="(balance(row)?.left ?? 0) < 0">План превышен</strong>
+          </p>
+        </template>
         <p v-if="!workRows.length" class="works__hint">Выберите виды работ из графика объекта и укажите выполненный объём.</p>
       </div>
       <UiTextarea
@@ -471,10 +597,10 @@ defineExpose({ applyInitial })
     </div>
 
     <div class="nav">
-      <UiButton v-if="step > 1" type="button" variant="ghost" @click="prevStep">Назад</UiButton>
-      <UiButton v-if="step < 4" type="button" variant="primary" @click="nextStep">Далее</UiButton>
+      <UiButton v-if="step > 1" :disabled="saving" type="button" variant="ghost" @click="prevStep">Назад</UiButton>
+      <UiButton v-if="step < 4" type="button" :disabled="saving || (!!existing && !editing)" variant="primary" @click="nextStep">Далее</UiButton>
       <UiButton v-else type="submit" variant="primary" :disabled="saving">
-        {{ saving ? 'Сохранение…' : 'Сохранить отчёт' }}
+        {{ saving ? 'Сохранение…' : offlineId ? 'В очередь' : 'Сохранить отчёт' }}
       </UiButton>
       <UiButton type="button" variant="ghost" @click="emit('cancel')">Сменить объект</UiButton>
     </div>
@@ -482,6 +608,7 @@ defineExpose({ applyInitial })
 </template>
 
 <style scoped>
+.copy-options { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; min-width: 0; }
 .report-form {
   display: flex;
   flex-direction: column;

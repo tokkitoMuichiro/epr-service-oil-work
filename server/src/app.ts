@@ -1,3 +1,6 @@
+import { changes, type Change } from './changes.js'
+import { operationsRouter } from './modules/operations/router.js'
+import { createPlans } from './modules/operations/plans.js'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import cors from 'cors'
@@ -15,7 +18,7 @@ import {
 import { createDisk, type BitrixConfig, type Disk } from './disk/index.js'
 import { diskRouter } from './disk/router.js'
 import { createDiskSync, scheduleDiskSync } from './disk/sync.js'
-import { errorHandler, notFound } from './http.js'
+import { errorHandler, notFound, requestUser } from './http.js'
 import { log } from './log.js'
 import { bitrixFrameAncestors, bitrixFramedRootPage, securityHeaders, spaContentSecurityPolicy } from './security.js'
 import { accessRouter } from './modules/access/router.js'
@@ -90,6 +93,7 @@ export function createApp(options: AppOptions = {}) {
   const users = createUserRepository(db)
   const access = createAccessStore(storage)
   const contracts = createContractsRepository(storage, { today: options.today })
+  const plans = createPlans(db)
   const reports = createReportsRepository(contracts, storage)
   const bitrix = options.bitrix ?? {}
   const disk = options.disk?.(storage) ?? createDisk(storage, bitrix, options.bitrixFetch)
@@ -118,7 +122,8 @@ export function createApp(options: AppOptions = {}) {
     equipmentOf: (worker) => equipment.itemsOwnedBy(worker),
     audit,
     onFired: (workerId) => training?.cancelForWorker(workerId, 'Сотрудник уволен') ?? 0,
-    knowledgeIssues: (memberIds) => training?.knowledgeIssuesFor(memberIds) ?? [],
+    includeSupervisors: id => plans.get(id).supervisors,
+    knowledgeIssues: (memberIds,id,to) => training?.knowledgeIssuesFor(memberIds,plans.get(id).programs,to) ?? [],
   })
   training = createTrainingRepository(storage, createTrainingStorage(disk), {
     workers: () => personnel.directory(),
@@ -180,6 +185,34 @@ export function createApp(options: AppOptions = {}) {
   )
   api.use('/public/test/:token', publicTestRouter(training, { secureCookies: options.secureCookies }))
   api.use(requireSession)
+  // Keep a navigable record of operational changes. Never store bodies, URLs with
+  // query parameters, file contents, authentication requests or account data here.
+  const audited = new Set(['qualifications', 'operations', 'training', 'contracts', 'equipment', 'assignments', 'brigades', 'personnel', 'reports', 'access'])
+  api.use((req, res, next) => {
+    const section = req.path.split('/')[1]
+    if (section && audited.has(section) && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const user = requestUser(req)
+      const fields: Change[] = []
+      res.once('finish', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) return
+        try {
+          const identifiers = ['objectId', 'date', 'contractId', 'brigadeId', 'equipmentId', 'workerId', 'state']
+            .flatMap(key => {
+              const value = req.body?.[key]
+              return typeof value === 'string' && /^[a-z0-9_-]{1,80}$/i.test(value) ? [[key,value]] : []
+            })
+          audit.record({
+            userId: user.id, userName: user.fullName, action: 'change_' + section,
+            details: JSON.stringify({ method: req.method, path: '/' + section + (req.route?.path ?? ''), ...Object.fromEntries(identifiers), changes: fields }),
+          })
+        } catch (error) {
+          log.warn('Не удалось записать действие в журнал', error)
+        }
+      })
+      return changes.run(fields, next)
+    }
+    next()
+  })
   api.use(
     '/users',
     usersRouter(users, access, bitrixDirectory, bitrixUserSync, audit, () => snapshotSizes(db)),
@@ -205,7 +238,7 @@ export function createApp(options: AppOptions = {}) {
   api.use(
     '/reports',
     access.guard('reports'),
-    reportsRouter(reports, contracts, { tasks: bitrixTasks, audit }),
+    reportsRouter(reports, contracts, { tasks: bitrixTasks, audit, plans, background: Boolean(options.diskSyncMs) }),
   )
   api.use('/equipment', equipmentRouter(equipment))
   api.use('/personnel', access.guard('personnel'), personnelRouter(personnel))
@@ -213,7 +246,8 @@ export function createApp(options: AppOptions = {}) {
   api.use('/brigades', access.guard('brigades'), brigadesRouter(personnel))
   api.use('/assignments', access.guard('brigades'), assignmentsRouter(personnel, access))
   api.use('/training', trainingRouter(training, access, { publicUrl: options.publicUrl }))
-  api.use('/overview', overviewRouter({ access, contracts, reports, equipment, personnel, training, today: options.today }))
+  api.use('/operations', operationsRouter({ access, contracts, reports, equipment, personnel, training, today: options.today }, db, users, plans))
+  api.use('/overview', overviewRouter({ plans, access, contracts, reports, equipment, personnel, training, today: options.today }))
   api.use(() => notFound('Метод API не найден'))
   app.use('/api', api)
 

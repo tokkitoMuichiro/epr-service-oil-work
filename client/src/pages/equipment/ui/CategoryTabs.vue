@@ -35,7 +35,7 @@ function onSelect(event: Event) {
     @change="onSelect"
   >
     <option v-for="tab in CATEGORY_TABS" :key="tab.value" :value="tab.value">
-      {{ tab.label }}
+      {{ tab.label }} · {{ countOf(tab.value) }}
     </option>
   </select>
   <nav v-else class="tabs" aria-label="Категории">
