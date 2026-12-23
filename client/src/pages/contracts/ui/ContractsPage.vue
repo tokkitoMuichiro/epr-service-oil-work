@@ -609,9 +609,9 @@ const isDialogOpen = computed(
 .object-list .object-card { flex: none; }
 .object-card .view-link { background: transparent; border: 0; color: var(--text-link); }
 @media(max-width: 480px) { .view-link { font-size: 12px; padding: 4px; align-self: center; } }
-.object-card { background: var(--surface-card); display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border-subtle); }
+.object-card { background: var(--surface-card); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 16px; overflow-wrap: anywhere; border: 1px solid var(--border-subtle); }
 .object-card button { text-align: left; padding: 0; }
-@media(min-width: 861px) { .object-card { grid-template-columns: 1.5fr 1fr 1fr; align-items: center; } }
+@media(min-width: 861px) { .object-card { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); align-items: center; } }
 .page {
   display: flex;
   flex-direction: column;

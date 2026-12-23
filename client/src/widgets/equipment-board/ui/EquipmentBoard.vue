@@ -44,6 +44,7 @@ const props = withDefaults(
     category: AssetCategory
     emptyTitle?: string
     emptyText?: string
+    hideConditionFilter?: boolean
     showOwner?: boolean
     showRepairSender?: boolean
   }>(),
@@ -97,7 +98,7 @@ const kindPlaceholder = computed(() => {
 const searchPlaceholder = computed(() => {
   if (props.category === 'VEHICLE') return 'Поиск: марка, госномер'
   if (props.category === 'CARD') return 'Поиск: название, номер'
-  return 'Поиск: название, заводской номер'
+  return 'Название или номер'
 })
 
 const { sortKey, sortDirection, toggleSort, ariaSort, arrow } = useColumnSort<EquipmentSortKey>('name')
@@ -267,9 +268,10 @@ function onTransferred() {
   <div class="board ui-fill-panel">
     <div class="board__chrome ui-fill-chrome">
       <slot name="sticky" />
-      <div class="toolbar">
+      <div class="toolbar" :class="{ 'toolbar--extra': $slots.filter && (!hideConditionFilter || category !== 'EQUIPMENT') }">
         <input v-model="query" class="toolbar__search ui-control" type="search" :placeholder="searchPlaceholder" aria-label="Поиск" />
-        <select v-model="kindFilter" class="toolbar__select ui-control" :aria-label="kindPlaceholder">
+        <slot name="filter" />
+        <select v-if="!hideConditionFilter || category !== 'EQUIPMENT'" v-model="kindFilter" class="toolbar__select ui-control" :aria-label="kindPlaceholder">
           <option value="">{{ kindPlaceholder }}</option>
           <option v-for="opt in kindOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
         </select>
@@ -492,6 +494,10 @@ function onTransferred() {
   min-width: 0;
 }
 
+.toolbar--extra {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 12rem) minmax(0, 10rem) auto;
+}
+
 .toolbar__search,
 .toolbar__select {
   width: 100%;
@@ -538,17 +544,17 @@ function onTransferred() {
 .list {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: calc(var(--control-height) * 6);
+  min-height: 0;
   max-width: 100%;
   overflow-x: clip;
 }
 
 .rows {
   --check-col: var(--tap-size);
-  --name-col: minmax(0, 2.2fr);
+  --name-col: minmax(0, 2.65fr);
   --id-col: minmax(0, 0.9fr);
   --condition-col: 7.4rem;
-  --docs-col: 4.5rem;
+  --docs-col: 3.5rem;
   --owner-col: minmax(0, 1.05fr);
   --actions-col: var(--ui-rows-actions);
   display: flex;
@@ -836,12 +842,12 @@ function onTransferred() {
   }
 
   .toolbar {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
   }
 
-  .toolbar__select {
-    order: -1;
+  .toolbar--extra .toolbar__search {
+    grid-column: 1 / -1;
   }
 
   .toolbar__count {
@@ -869,10 +875,11 @@ function onTransferred() {
   }
 
   .rows .rows__item {
-    grid-template-columns: var(--check-col) auto auto minmax(0, 1fr) auto;
+    grid-template-columns: var(--check-col) minmax(0, 1fr) auto;
     grid-template-areas:
-      'check name name name action'
-      'check condition docs owner action';
+      'check name name'
+      'check condition action'
+      'check owner docs';
     align-items: start;
     max-height: none;
     height: auto;
@@ -884,10 +891,11 @@ function onTransferred() {
   }
 
   .rows--no-owner .rows__item {
-    grid-template-columns: var(--check-col) auto minmax(0, 1fr) auto;
+    grid-template-columns: var(--check-col) minmax(0, 1fr) auto;
     grid-template-areas:
-      'check name name action'
-      'check condition docs action';
+      'check name name'
+      'check condition action'
+      'check docs action';
   }
 
   .cell--check {
@@ -936,7 +944,7 @@ function onTransferred() {
   .cell--condition {
     grid-area: condition;
     min-width: 0;
-    max-width: 6.6rem;
+    overflow-wrap: anywhere;
     line-height: 1.2;
     overflow: visible;
     justify-content: flex-start;
@@ -952,9 +960,14 @@ function onTransferred() {
     grid-area: owner;
     min-width: 0;
     max-width: none;
-    justify-content: flex-end;
+    justify-content: flex-start;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+  }
+
+  .cell--owner :deep(.clip-text__label) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .cell--actions {
@@ -1004,6 +1017,10 @@ function onTransferred() {
     flex: 1 1 auto;
     min-height: var(--tap-size);
   }
+}
+
+@media (max-width: 360px) {
+  .toolbar { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (forced-colors: active) {

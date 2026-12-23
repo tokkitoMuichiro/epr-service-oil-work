@@ -25,12 +25,12 @@ const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true })
 
 export function useWorkerList(
   workers: Ref<Worker[]>,
+  employmentFilter: Ref<EmploymentStatus | ''>,
+  statusFilter: Ref<WorkerStatus | ''>,
   brigadeName: (id: string | null) => string,
   testingOf: (id: string) => TestingMark = () => 'none',
 ) {
   const query = ref('')
-  const employmentFilter = ref<'' | EmploymentStatus>('')
-  const statusFilter = ref<'' | WorkerStatus>('')
   const brigadeFilter = ref('')
   const testingFilter = ref<TestingFilter>('')
   const sortKey = ref<WorkerSortKey>('fullName')
@@ -85,16 +85,12 @@ export function useWorkerList(
   }
 
   function resetFilters() {
-    employmentFilter.value = ''
-    statusFilter.value = ''
     brigadeFilter.value = ''
     testingFilter.value = ''
   }
 
   return {
     query,
-    employmentFilter,
-    statusFilter,
     brigadeFilter,
     testingFilter,
     sortKey,

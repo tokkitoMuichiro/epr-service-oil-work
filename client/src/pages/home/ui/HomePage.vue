@@ -248,7 +248,7 @@ const description = computed(() =>
           >
             <ul class="list">
               <li v-for="object in lagging.slice(0, LIST_LIMIT)" :key="object.objectId">
-                <RouterLink :to="objectLink(object)" class="row">
+                <RouterLink :to="objectLink(object)" class="row row--lag">
                   <span class="row__text">
                     <strong :title="object.name">{{ object.name }}</strong>
                     <small :title="object.contractName">{{ object.contractName }}</small>
@@ -702,12 +702,22 @@ const description = computed(() =>
     gap: var(--space-3);
   }
 
-  .lag {
-    width: 112px;
+  .row--lag {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+    padding-block: var(--space-2);
   }
 
-  .lag__text {
-    white-space: nowrap;
+  .row--lag .row__text { grid-column: 1 / -1; }
+
+  .row__text strong,
+  .row__text small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
+
+  .lag { width: auto; min-width: 0; }
+  .lag__text { white-space: normal; }
 }
 </style>

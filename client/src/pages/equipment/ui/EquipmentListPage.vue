@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { todayIso } from '@shared/dates'
-import { maintenanceDue, isIncomingFor, canConfirmFill, ownsItem, canCreate, canViewAllList, useEquipmentStore } from '@/entities/equipment'
+import { useRoute, useRouter } from 'vue-router'
+import { CONDITION_OPTIONS, isIncomingFor, canConfirmFill, ownsItem, canCreate, canViewAllList, useEquipmentStore } from '@/entities/equipment'
 import { EquipmentFormDialog } from '@/features/equipment-form'
 import { UiButton, UiState } from '@/shared/ui'
 import { EquipmentBoard } from '@/widgets/equipment-board'
@@ -13,24 +12,31 @@ import EquipmentExportMenu from './EquipmentExportMenu.vue'
 
 const store = useEquipmentStore()
 const route = useRoute()
+const router = useRouter()
 const category = useRouteCategory()
 const isCreateOpen = ref(false)
 
 const isAll = computed(() => route.meta.scope === 'all')
 const hasAccess = computed(() => !isAll.value || canViewAllList(store.auth))
-const filters = [
-  ['', 'Все'], ['incoming', 'К приёмке'], ['repair', 'Требуют ремонта'], ['service', 'В ремонте'], ['due', 'ТО и поверка ≤ 30 дней'],
-  ['review', 'На проверке'], ['fix', 'Исправить'], ['user', 'У сотрудников'], ['base', 'На базах'],
+const workflowFilters = [
+  ['incoming', 'К приёмке'], ['review', 'На проверке'], ['fix', 'Исправить'],
 ] as const
-const quick = computed(() => String(route.query.filter ?? ''))
+const conditions = CONDITION_OPTIONS.map(({value, label}) => ({
+  value: value === 'NEEDS_REPAIR' ? 'repair' : value === 'IN_REPAIR' ? 'service' : value,
+  condition: value,
+  label: value === 'NEEDS_REPAIR' ? 'Требуют ремонта' : label,
+}))
+const currentFilter = computed({
+  get: () => typeof route.query.filter === 'string' && route.query.filter !== 'due' ? route.query.filter : '',
+  set: (filter: string) => { void router.push({ query: { ...route.query, filter: filter || undefined } }) },
+})
+const condition = computed(() => conditions.find(option => option.value === currentFilter.value)?.condition)
 const items = computed(() => (isAll.value ? store.items : store.myItems).filter(item => {
-  switch (quick.value) {
+  if (condition.value) return item.condition === condition.value
+  switch (currentFilter.value) {
     case 'incoming': return isIncomingFor(store.auth, item, store.transfers)
     case 'review': return item.fillStatus === 'PENDING_REVIEW' && canConfirmFill(store.auth, item)
     case 'fix': return item.fillStatus === 'NEEDS_FIX' && ownsItem(store.auth, item)
-    case 'repair': return item.condition === 'NEEDS_REPAIR'
-    case 'service': return item.condition === 'IN_REPAIR'
-    case 'due': return !!maintenanceDue(item, todayIso())
     case 'user': return item.ownerType === 'USER'
     case 'base': return item.ownerType === 'WAREHOUSE'
     default: return true
@@ -49,23 +55,45 @@ const inventory = computed(() => items.value.filter(i => i.category === category
           <span class="ui-hide-mobile">{{ addLabel(category) }}</span>
           <span class="page__add-short">Добавить</span>
         </UiButton>
+        <InventoryDialog :items="inventory" />
         <EquipmentExportMenu />
       </div>
     </div>
-    <nav class="quick-links ui-fill-chrome" aria-label="Быстрые фильтры оборудования">
-      <InventoryDialog :items="inventory" />
-      <RouterLink v-for="[key,label] in filters" :key="key" :class="{ chosen: key === quick }"
-        :to="{ query: { filter: key || undefined } }">{{ label }}</RouterLink>
-    </nav>
     <div class="panel ui-fill-panel">
       <EquipmentBoard
         :items="items"
         :category="category"
+        :hide-condition-filter="true"
         :empty-text="isAll ? 'В учёте пока нет позиций этой категории.' : 'За вами пока ничего не числится.'"
-      />
+      >
+        <template #filter>
+          <select v-model="currentFilter" class="ui-control equipment-filter" aria-label="Фильтр оборудования">
+            <option value="">Все позиции</option>
+            <optgroup label="Состояние">
+              <option v-for="option in conditions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </optgroup>
+            <optgroup label="Действия">
+              <option v-for="[key, label] in workflowFilters" :key="key" :value="key">{{ label }}</option>
+            </optgroup>
+            <optgroup label="Местонахождение">
+              <option value="user">У сотрудников</option>
+              <option value="base">На базах</option>
+            </optgroup>
+          </select>
+        </template>
+      </EquipmentBoard>
     </div>
     <EquipmentFormDialog :open="isCreateOpen" :category="category" @close="isCreateOpen = false" />
   </div>
 </template>
 
 <style scoped src="./panel.css"></style>
+<style scoped>
+.equipment-filter { min-width: 0; width: 100%; }
+.page__actions :deep(.menu), .page__actions .btn { order: 0; }
+@media (max-width: 560px) {
+  .page__bar { flex-wrap: wrap; }
+  .page__bar > :first-child { flex: 1 0 100%; }
+  .page__actions { flex-wrap: wrap; justify-content: flex-start; margin-left: 0; }
+}
+</style>
