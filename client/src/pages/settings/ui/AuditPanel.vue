@@ -5,6 +5,16 @@ import { errorMessage } from '@/shared/api'
 import { UiButton, UiState } from '@/shared/ui'
 
 const ACTION_LABEL: Record<string, string> = {
+  change_qualifications: 'Допуски',
+  change_operations: 'Поручения, сверки и настройки объектов',
+  change_training: 'Обучение',
+  change_contracts: 'Изменения договоров и графиков',
+  change_equipment: 'Оборудование и передачи',
+  change_assignments: 'Назначения',
+  change_brigades: 'Изменения бригад',
+  change_personnel: 'Персонал и документы',
+  change_reports: 'Ежедневные отчёты',
+  change_access: 'Права ролей',
   assignment_override: 'Назначение без допусков',
   disk_sync: 'Сверка Диска',
   bitrix_user_sync: 'Синхронизация Битрикс',
@@ -18,6 +28,23 @@ const users = ref<User[]>([])
 const storage = ref<SnapshotSize[]>([])
 const status = ref<'idle' | 'loading' | 'error'>('idle')
 const errorText = ref('')
+
+const fields: Record<string,string> = {
+  amount:'Сумма', currency:'Валюта', quantity:'Количество', actual:'Факт', expected:'По учёту',
+  plannedStart:'Начало по плану', plannedEnd:'Окончание по плану', actualStart:'Начало работ', actualEnd:'Завершение',
+  status:'Статус', state:'Состояние', delivery:'Доставка', condition:'Состояние имущества', deadline:'Срок',
+  reviewer:'Проверяющий', lead:'Ответственный', volume:'Объём', plannedVolume:'Плановый объём',
+}
+function detailLines(raw:string):string {
+  try {
+    const data=JSON.parse(raw)
+    if(Array.isArray(data.changes)){
+      return [data.method+' '+data.path,...data.changes.map((c:{field:string;before:string;after:string})=>
+        c.field.replace(/\.(\w+)$/,(_,name:string)=>' · '+(fields[name] ?? name))+' · '+c.before+' → '+c.after)].join('\n')
+    }
+  } catch { /* older entries contain plain text */ }
+  return raw
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`
@@ -123,7 +150,7 @@ onMounted(() => void load())
           <time :datetime="entry.at">{{ formatAt(entry.at) }}</time>
         </div>
         <p class="log__meta">{{ entry.userName }}</p>
-        <pre class="log__details">{{ entry.details }}</pre>
+        <pre class="log__details">{{ detailLines(entry.details) }}</pre>
       </li>
     </ul>
   </div>

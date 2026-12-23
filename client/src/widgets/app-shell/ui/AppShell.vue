@@ -19,10 +19,12 @@ import {
   IconPanelLeft,
   IconPersonnel,
   IconReports,
+  IconSearch,
   IconSettings,
   IconTraining,
   UiAvatar,
 } from '@/shared/ui'
+import QuickSearch from './QuickSearch.vue'
 import { RoleSwitcher } from '@/widgets/role-switcher'
 
 interface NavLink {
@@ -55,6 +57,9 @@ const isMobile = useIsMobile()
 const isCollapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1')
 const openGroups = ref<string[]>([])
 const railPopover = ref<{ id: string; top: number } | null>(null)
+const search = ref<InstanceType<typeof QuickSearch>>()
+const density = ref(localStorage.getItem('erp-density') || 'standard')
+watch(density, value => localStorage.setItem('erp-density', value))
 const menuButton = ref<HTMLButtonElement | null>(null)
 const drawerClose = ref<HTMLButtonElement | null>(null)
 
@@ -249,7 +254,7 @@ onUnmounted(() => {
 
 <template>
   <div
-    class="shell"
+    class="shell" :data-density="density"
     :class="{
       'shell--nav-open': mobileOpen,
       'shell--rail': isRail,
@@ -327,6 +332,14 @@ onUnmounted(() => {
       </div>
 
       <nav class="nav" aria-label="Основная навигация">
+        <button class="nav__link" title="Поиск по ERP · Ctrl+K" @click="closeMobile(); search?.open()">
+          <IconSearch class="nav__icon" /><span v-if="!isRail">Поиск · Ctrl+K</span>
+        </button>
+        <select v-if="!isRail && !isMobile" v-model="density" class="density" aria-label="Плотность интерфейса">
+          <option value="compact">Компактная</option>
+          <option value="standard">Стандартная</option>
+          <option value="large">Комфортная</option>
+        </select>
         <RouterLink
           v-for="item in topLinks"
           :key="item.to"
@@ -440,12 +453,25 @@ onUnmounted(() => {
       <RouterView />
     </main>
 
+    <nav v-if="isMobile" class="mobile-links" aria-label="Быстрые переходы">
+      <RouterLink v-for="link in topLinks.filter(l => l.to !== '/personnel')" :key="link.to" :to="link.to">{{ link.label }}</RouterLink>
+      <button @click="search?.open()">Поиск</button>
+      <button @click="openMobile">Ещё</button>
+    </nav>
+    <QuickSearch ref="search" />
     <NotificationsPanel />
     <NotificationToasts />
   </div>
 </template>
 
 <style scoped>
+button.nav__link, .mobile-links button { border: 0; background: transparent; cursor: pointer; }
+.density { background: var(--surface-inverse); color: var(--text-on-inverse-muted); font-size: 12px; min-height: 34px; padding-inline: 8px; }
+.shell[data-density="compact"] { --font-size-xs: 11px; --font-size-sm: 12px; --font-size-base: 13px; }
+.shell[data-density="large"] { --font-size-xs: 13px; --font-size-sm: 14px; --font-size-base: 16px; --control-height: 46px; --control-height-sm: 44px; }
+.mobile-links { display: flex; background: var(--surface-card); color: var(--text-secondary); border-top: 1px solid var(--border-subtle); padding-bottom: var(--safe-bottom); }
+.mobile-links > * { flex: 1; display: grid; place-items: center; min-height: 44px; font-size: 12px; color: inherit; }
+.mobile-links .router-link-exact-active { color: var(--text-link); font-weight: 700; }
 .shell {
   display: grid;
   grid-template-columns: var(--shell-sidebar) minmax(0, 1fr);
@@ -851,7 +877,7 @@ onUnmounted(() => {
   .shell,
   .shell--rail {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: calc(var(--header-height) + var(--safe-top)) minmax(0, 1fr);
+    grid-template-rows: calc(var(--header-height) + var(--safe-top)) minmax(0, 1fr) auto;
   }
 
   .shell__topbar {

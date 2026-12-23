@@ -1,3 +1,4 @@
+import { isIsoDate, addDaysIso } from './dates.js'
 import type { RoleId } from './roles.js'
 
 export type EquipmentType = 'SERIAL' | 'CONSUMABLE'
@@ -105,7 +106,19 @@ export interface EquipmentRemark {
   updatedAt: string
 }
 
-export interface EquipmentItem {
+interface Maintenance {
+  serviceDue?: string
+  calibrationDue?: string
+}
+
+export function maintenanceDue(item: Maintenance, today: string) {
+  const dates = [item.serviceDue, item.calibrationDue].filter(isIsoDate).sort()
+  const first = dates[0]
+  if (!first || first > addDaysIso(today, 30)) return null
+  return first < today ? 'overdue' : 'soon'
+}
+
+export interface EquipmentItem extends Maintenance {
   id: string
   name: string
   factoryNumber?: string | null
@@ -142,7 +155,7 @@ export interface EquipmentHistoryEntry {
   createdAt: string
 }
 
-export interface EquipmentDraft {
+export interface EquipmentDraft extends Maintenance {
   category: AssetCategory
   name: string
   type: EquipmentType
@@ -162,7 +175,7 @@ export interface EquipmentDraft {
 export type EquipmentPatch = Partial<
   Pick<
     EquipmentDraft,
-    'name' | 'type' | 'factoryNumber' | 'quantity' | 'plateNumber' | 'vehicleKind' | 'cardKind' | 'cardNumber'
+    'serviceDue' | 'calibrationDue' | 'name' | 'type' | 'factoryNumber' | 'quantity' | 'plateNumber' | 'vehicleKind' | 'cardKind' | 'cardNumber'
   >
 >
 
@@ -202,7 +215,7 @@ export interface BitrixExportResult {
 }
 
 /** Normalized asset fields shared by create and edit. */
-export interface EquipmentFields {
+export interface EquipmentFields extends Maintenance {
   category: AssetCategory
   name: string
   type: EquipmentType
@@ -748,6 +761,8 @@ function text(value: unknown) {
 function validateFields(draft: Partial<EquipmentDraft>): string | null {
   const category = draft.category ?? 'EQUIPMENT'
   if (!isAssetCategory(category)) return 'Неизвестная категория'
+  if (draft.serviceDue && !isIsoDate(draft.serviceDue)) return 'Проверьте дату обслуживания'
+  if (draft.calibrationDue && !isIsoDate(draft.calibrationDue)) return 'Проверьте дату поверки'
   const name = text(draft.name)
   if (category === 'VEHICLE') {
     if (!draft.vehicleKind || !(draft.vehicleKind in VEHICLE_KIND_LABEL)) return 'Укажите вид ТС'
@@ -791,6 +806,8 @@ export function mergeEquipmentPatch(item: EquipmentItem, patch: EquipmentPatch):
     category: item.category,
     name: patch.name ?? item.name,
     type: item.category === 'EQUIPMENT' ? (patch.type ?? item.type) : 'SERIAL',
+    serviceDue: patch.serviceDue ?? item.serviceDue,
+    calibrationDue: patch.calibrationDue ?? item.calibrationDue,
     factoryNumber: patch.factoryNumber ?? item.factoryNumber ?? '',
     quantity: patch.quantity ?? item.quantity,
     plateNumber: patch.plateNumber ?? item.plateNumber ?? '',
@@ -810,6 +827,7 @@ export function normalizeEquipmentFields(draft: Partial<EquipmentDraft>): Equipm
   if (category === 'VEHICLE') {
     const plate = normalizePlate(draft.plateNumber)
     return {
+      serviceDue: text(draft.serviceDue),
       category,
       name: text(draft.name),
       type: 'SERIAL',
@@ -841,6 +859,8 @@ export function normalizeEquipmentFields(draft: Partial<EquipmentDraft>): Equipm
     category,
     name: text(draft.name),
     type: isSerial ? 'SERIAL' : 'CONSUMABLE',
+    serviceDue: isSerial ? text(draft.serviceDue) : '',
+    calibrationDue: isSerial ? text(draft.calibrationDue) : '',
     factoryNumber: isSerial ? text(draft.factoryNumber) : null,
     quantity: isSerial ? 1 : Math.max(1, Math.floor(Number(draft.quantity))),
     plateNumber: null,

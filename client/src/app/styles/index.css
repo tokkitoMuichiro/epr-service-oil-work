@@ -1511,3 +1511,30 @@ textarea::placeholder {
     border: 1px solid CanvasText;
   }
 }
+
+.quick-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  flex: none;
+  max-width: 100%;
+  padding-block: 3px;
+}
+.quick-links a {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 12px;
+  white-space: nowrap;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+.quick-links a.chosen, .quick-links a:hover {
+  background: var(--surface-inverse);
+  color: var(--text-on-inverse);
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 860px) {
+  .quick-links a { min-height: 44px; display: flex; align-items: center; }
+  input.field__input, input.ui-control, textarea.ui-control, select.ui-control { font-size: 16px; }
+}

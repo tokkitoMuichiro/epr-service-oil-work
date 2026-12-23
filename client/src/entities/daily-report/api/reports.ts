@@ -2,8 +2,8 @@ import { http } from '@/shared/api'
 import type { DailyReport, DailyReportDraft, ReportObjectRef } from '../model/types'
 
 export const dailyReportsApi = {
-  async listObjects(query = ''): Promise<ReportObjectRef[]> {
-    return (await http.get<{ items: ReportObjectRef[] }>('/reports/objects', { q: query.trim() })).items
+  async listObjects(query = '', archive = false): Promise<ReportObjectRef[]> {
+    return (await http.get<{ items: ReportObjectRef[] }>('/reports/objects', { q: query.trim(), archive:archive?'1':undefined })).items
   },
 
   async listReports(objectId?: string): Promise<DailyReport[]> {

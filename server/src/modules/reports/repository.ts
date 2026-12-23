@@ -1,5 +1,6 @@
+import { recordChanges } from '../../changes.js'
 import { persisted, type Database, type Storage } from '../../db.js'
-import { badRequest, notFound, nowIso, trimmed, uid } from '../../http.js'
+import { badRequest, conflict, notFound, nowIso, trimmed, uid } from '../../http.js'
 import {
   parseReportVolume,
   reportStoragePath,
@@ -19,6 +20,7 @@ function parseDraft(body: Partial<DailyReportDraft>): DailyReportDraft {
   const periods: DronePeriod[] = Array.isArray(body.dronePeriods) ? body.dronePeriods : []
   const workItems: ReportWorkItem[] = Array.isArray(body.workItems) ? body.workItems : []
   const draft: DailyReportDraft = {
+    operationId: trimmed(body.operationId).slice(0, 80) || undefined,
     objectId: trimmed(body.objectId),
     date: trimmed(body.date),
     authorName: trimmed(body.authorName),
@@ -98,7 +100,68 @@ export function createReportsRepository(contracts: ContractsRepository, storage:
     return JSON.parse(payload) as DailyReport
   }
 
+  db.exec(`CREATE TABLE IF NOT EXISTS report_history (
+    seq INTEGER PRIMARY KEY, report_id TEXT NOT NULL, payload TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS report_history_id ON report_history(report_id)`)
+
+  function write(draft: DailyReportDraft, version: string | undefined, actor: string,
+    transition?: DailyReport['state'], note = '', send = false): DailyReport {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = selectOne.get(draft.objectId, draft.date)
+      const old = row && parsePayload(String(row.payload))
+      if (old ? version !== old.updatedAt || !version : version !== undefined || transition) {
+        conflict('Отчёт уже существует или изменён. Откройте актуальную версию в архиве.')
+      }
+      if (old?.delivery === 'pending' && Date.now() - Date.parse(old.updatedAt) < 120000) {
+        conflict('Дождитесь завершения отправки в Битрикс24')
+      }
+      if (old?.state === 'approved') conflict('Утверждённый отчёт защищён от изменений')
+      if (old?.state === 'review' && !['approved', 'returned'].includes(transition ?? '')) {
+        conflict('Отчёт уже на проверке')
+      }
+      if ((transition === 'approved' || transition === 'returned') && old?.state !== 'review') {
+        conflict('Отчёт ещё не отправлен на проверку')
+      }
+      const now = old && old.updatedAt >= nowIso() ? new Date(Date.parse(old.updatedAt) + 1).toISOString() : nowIso()
+      const report: DailyReport = {
+        ...(transition && old ? old : draft),
+        id: old?.id ?? uid('r'), createdAt: old?.createdAt ?? now, updatedAt: now,
+        deliveryKey: transition ? old?.deliveryKey : send ? uid('delivery') + '-' + now : undefined,
+        deliveryTask: transition ? old?.deliveryTask : send ? contracts.findObject(draft.objectId)?.object.bitrixTaskId ?? undefined : undefined,
+        delivery: transition ? old?.delivery : send ? 'pending' : undefined,
+        changedBy: actor, state: transition ?? 'saved', reviewNote: note,
+        storagePath: reportStoragePath(draft.objectId, draft.date),
+      }
+      if (old) db.prepare('INSERT INTO report_history(report_id,payload) VALUES (?,?)').run(old.id, JSON.stringify(old))
+      upsert.run(report.id, report.objectId, report.date, JSON.stringify(report), now)
+      recordChanges('report['+report.id+']',old,report)
+      db.exec('COMMIT')
+      return report
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   const repository = {
+    // A delayed Bitrix response must never overwrite a newer version of the shift.
+    delivery(item: DailyReport, status: 'pending' | 'sent' | 'failed') {
+      const result = db.prepare(`UPDATE daily_reports SET payload=json_set(payload,'$.delivery',?)
+        WHERE id=? AND updated_at=? AND json_extract(payload,'$.delivery')=?`)
+        .run(status, item.id, item.updatedAt, item.delivery ?? '')
+      if (result.changes !== 1) conflict('Состояние отправки изменилось. Обновите архив.')
+      recordChanges('report['+item.id+']',{delivery:item.delivery},{delivery:status})
+      return { ...item, delivery: status }
+    },
+    history(id: string) {
+      return db.prepare('SELECT payload FROM report_history WHERE report_id=? ORDER BY seq DESC')
+        .all(id).map(row => parsePayload(String(row.payload)))
+    },
+    transition(item: DailyReport, version: string, actor: string, state: 'review' | 'returned' | 'approved', note: string) {
+      return write(item, version, actor, state, note)
+    },
     hasReports(objectId: string): boolean {
       return Boolean(selectExists.get(objectId))
     },
@@ -120,7 +183,7 @@ export function createReportsRepository(contracts: ContractsRepository, storage:
       return structuredClone(parsePayload(row.payload))
     },
 
-    save(body: Partial<DailyReportDraft>): DailyReport {
+    save(body: Partial<DailyReportDraft>, actor = '', send = false): DailyReport {
       const draft = parseDraft(body)
       const found = contracts.findObject(draft.objectId)
       if (!found) notFound('Объект не найден')
@@ -129,18 +192,7 @@ export function createReportsRepository(contracts: ContractsRepository, storage:
         if (!work) badRequest(`Вид работ «${item.name || item.itemId}» не найден на объекте`)
         return { itemId: work.id, name: work.title, unit: work.unit, volume: item.volume }
       })
-      const now = nowIso()
-      const existingRow = selectOne.get(draft.objectId, draft.date) as { payload: string } | undefined
-      const existing = existingRow ? parsePayload(existingRow.payload) : undefined
-      const report: DailyReport = {
-        ...draft,
-        id: existing?.id ?? uid('r'),
-        createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
-        storagePath: reportStoragePath(draft.objectId, draft.date),
-      }
-      upsert.run(report.id, report.objectId, report.date, JSON.stringify(report), report.updatedAt)
-      return structuredClone(report)
+      return write(draft, body.expectedVersion, actor, undefined, '', send)
     },
   }
 

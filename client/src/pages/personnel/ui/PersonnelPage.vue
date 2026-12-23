@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { trainingDocState } from '@shared/personnel'
 import { storeToRefs } from 'pinia'
 import { BrigadeStatusBadge, useBrigadesStore } from '@/entities/brigade'
 import { useContractsStore } from '@/entities/contract'
@@ -61,7 +63,28 @@ function testingOf(workerId: string): TestingMark {
   return testingByWorker.value.get(workerId) ?? 'none'
 }
 
-const list = useWorkerList(workers, brigadeName, testingOf)
+const route = useRoute()
+const router = useRouter()
+const groups = [
+  ['','Все'], ['working','На объектах'], ['free','Свободны'], ['vacation','Отпуск'],
+  ['expired','Просрочены'], ['expiring','Истекают'],
+] as const
+function group(key: string) {
+  return workers.value.filter(w => {
+    if (key === 'working' || key === 'free') return w.employment === 'active' && w.status === key
+    if (key === 'vacation') return w.employment === key
+    if (key === 'expired' || key === 'expiring') return workerAttention(w, today.value) === key
+    return true
+  })
+}
+const quick = computed(() => String(route.query.filter ?? ''))
+watch([() => route.query.worker, status], ([id, state]) => {
+  if (state === 'ready' && typeof id === 'string' && workers.value.some(w => w.id === id)) {
+    personnel.openProfile(id)
+    void router.replace({ query: { ...route.query, worker: undefined } })
+  }
+}, { immediate: true })
+const list = useWorkerList(computed(() => group(quick.value)), brigadeName, testingOf)
 const {
   query,
   employmentFilter,
@@ -89,7 +112,7 @@ function ariaSort(key: WorkerSortKey) {
 }
 
 const workerList = useScrollList(rows, {
-  resetOn: [query, employmentFilter, statusFilter, brigadeFilter, testingFilter, sortKey, sortDirection],
+  resetOn: [quick, query, employmentFilter, statusFilter, brigadeFilter, testingFilter, sortKey, sortDirection],
 })
 
 const brigadeList = useBrigadeList(brigades, assignments, today, (id) => personnel.workerName(id))
@@ -239,6 +262,10 @@ function openCreateBrigade() {
           />
         </div>
 
+        <nav class="quick-links ui-fill-chrome" aria-label="Быстрые фильтры персонала">
+          <RouterLink v-for="[key,label] in groups" :key="key" :class="{ chosen: key === quick }"
+            :to="{ query: { filter: key || undefined } }">{{ label }} · {{ group(key).length }}</RouterLink>
+        </nav>
         <div class="legend ui-fill-chrome">
           <span>
             <i class="legend__swatch legend__swatch--expiring" />Документ истекает<span class="ui-hide-mobile">&nbsp;в течение {{ TRAINING_EXPIRING_DAYS }} дней</span>
@@ -286,6 +313,10 @@ function openCreateBrigade() {
                 <span class="ui-rows__cell ui-rows__cell--name cell--fullName">
                   <UiAvatar v-if="!workerList.isMobile" :name="w.fullName" :src="personnelApi.photoUrl(w)" />
                   <UiClipText tag="strong" :text="shortFullName(w.fullName)" />
+                  <small v-if="workerAttention(w, today)" :title="workerAttention(w,today) === 'expired' ? 'Просроченные документы' : 'Срок истекает'">
+                    {{ workerAttention(w,today) === 'expired' ? 'Проср.' : 'Истек.' }}
+                    {{ w.documents.filter(d => trainingDocState(d.expiresAt,today) === workerAttention(w,today)).length }}
+                  </small>
                 </span>
                 <span class="ui-rows__cell cell--position">
                   <UiClipText :text="w.position" />

@@ -564,6 +564,8 @@ export function createEquipmentService(storage: Storage, deps: EquipmentDeps) {
       assertUniquePlate(fields.plateNumber, item.id)
 
       const changed: string[] = []
+      if ((fields.serviceDue || '') !== (item.serviceDue || '')) changed.push(`следующее ТО: ${fields.serviceDue || '—'}`)
+      if ((fields.calibrationDue || '') !== (item.calibrationDue || '')) changed.push(`поверка: ${fields.calibrationDue || '—'}`)
       if (fields.name !== item.name) changed.push(`название: ${fields.name}`)
       if ((fields.factoryNumber ?? '') !== (item.factoryNumber ?? '')) changed.push(`номер: ${fields.factoryNumber || '—'}`)
       if (fields.quantity !== item.quantity) changed.push(`количество: ${fields.quantity}`)

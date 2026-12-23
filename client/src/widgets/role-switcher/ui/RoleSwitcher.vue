@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { clearOffline, useDailyReportsStore } from '@/entities/daily-report'
+import { askConfirm } from '@/shared/ui'
 import { useRoleStore, type RoleId } from '@/entities/role'
 import { errorMessage } from '@/shared/api'
 import { IconLogout, UiAvatar } from '@/shared/ui'
@@ -25,7 +27,15 @@ async function onChange(event: Event) {
 async function logout() {
   error.value = ''
   try {
+    const reports = useDailyReportsStore()
+    reports.refreshQueue()
+    if (reports.queue.length && !await askConfirm({
+      title:'В очереди есть неотправленные смены',
+      message:'При выходе очередь и черновики на устройстве будут удалены.',
+      confirmText:'Удалить и выйти',
+    })) return
     await session.logout()
+    try {clearOffline()} catch { /* storage disabled */ }
     await router.replace({ name: 'login' })
   } catch (e) {
     error.value = errorMessage(e, 'Не удалось выйти')

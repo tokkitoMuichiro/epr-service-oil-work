@@ -5,9 +5,12 @@ import { formatDateTimeRu } from '@/shared/lib/date'
 import { useScrollList } from '@/shared/lib/pagination'
 import { compareLocale, compareNumber, useColumnSort } from '@/shared/lib/sort'
 import { IconArrowUp, IconEquipment, UiClipText, UiPagination, UiState } from '@/shared/ui'
+import TransferPhotos from './TransferPhotos.vue'
 import EquipmentExportMenu from './EquipmentExportMenu.vue'
 
 const store = useEquipmentStore()
+const selected = ref('')
+const transfer = computed(()=>store.transfers.find(t=>t.id===selected.value))
 
 type HistorySortKey = 'date' | 'name' | 'from' | 'to' | 'qty' | 'actor' | 'status'
 
@@ -52,6 +55,9 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
 
 <template>
   <div class="page ui-fill-page">
+    <TransferPhotos v-if="transfer" :key="transfer.id" :id="transfer.id" :name="nameTip(transfer)"
+      :editable="store.auth.can('edit_all') || [transfer.fromUserId,transfer.toUserId,transfer.actorUserId].includes(store.persona.id)"
+      @close="selected = ''"/>
     <div class="panel ui-fill-panel">
       <div class="filters ui-fill-chrome">
         <input v-model="query" class="ui-control" type="search" placeholder="Поиск: позиция, откуда, куда" aria-label="Поиск" />
@@ -117,7 +123,7 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
                 <UiClipText :text="formatDateTimeRu(t.createdAt)" />
               </span>
               <span class="ui-rows__cell ui-rows__cell--name cell--name">
-                <UiClipText tag="strong" :text="t.equipmentName" :tip="nameTip(t)" />
+                <button class="photos" type="button" :title="nameTip(t)" @click="selected = t.id">{{ t.equipmentName }} · Фото</button>
                 <UiClipText v-if="t.factoryNumber" class="muted" :text="t.factoryNumber" />
               </span>
               <span class="ui-rows__cell cell--from">
@@ -168,6 +174,7 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
 <style scoped src="./panel.css"></style>
 
 <style scoped>
+.photos { color: var(--text-link); background:none; border:0; cursor:pointer; font-weight:600; padding:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; text-align:left; }
 .filters {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(140px, 0.7fr)) auto;

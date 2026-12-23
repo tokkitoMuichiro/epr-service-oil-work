@@ -3,12 +3,14 @@ import { isIsoDate } from './dates.js'
 /** Вид работ объекта для выбора объёма в ежедневном отчёте. */
 export interface ReportWorkOption {
   id: string
+  plannedVolume?: number
   title: string
   unit: string
 }
 
 /** Ссылка на объект из модуля контрактов (отчёт — только при активной задаче Битрикс). */
 export interface ReportObjectRef {
+  reviewer?: string
   id: string
   name: string
   location: string
@@ -32,6 +34,8 @@ export interface ReportWorkItem {
 }
 
 export interface DailyReportDraft {
+  expectedVersion?: string
+  operationId?: string
   objectId: string
   date: string
   authorName: string
@@ -53,6 +57,12 @@ export interface DailyReportDraft {
 
 export interface DailyReport extends DailyReportDraft {
   id: string
+  state?: 'saved' | 'review' | 'returned' | 'approved'
+  reviewNote?: string
+  changedBy?: string
+  deliveryKey?: string
+  deliveryTask?: string
+  delivery?: 'pending' | 'failed' | 'sent'
   createdAt: string
   updatedAt: string
   /** Демо: путь «на Диске» / mock storage */

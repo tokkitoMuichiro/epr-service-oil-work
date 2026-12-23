@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExpensePanel from './ExpensePanel.vue'
+import qrcode from 'qrcode-generator'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   CATEGORY_LABEL,
@@ -58,11 +60,12 @@ const emit = defineEmits<{
 
 const store = useEquipmentStore()
 
-type CardTab = 'main' | 'documents' | 'history'
+type CardTab = 'costs' | 'main' | 'documents' | 'history'
 
 const CARD_TABS: { id: CardTab; label: string }[] = [
   { id: 'main', label: 'Основное' },
   { id: 'documents', label: 'Документы' },
+  { id: 'costs', label: 'Расходы' },
   { id: 'history', label: 'История' },
 ]
 
@@ -82,6 +85,15 @@ const remarkBusy = ref(false)
 const remarkFormError = ref('')
 
 const item = computed(() => store.findItem(props.itemId))
+const qr = computed(() => {
+  if (!item.value) return ''
+  const url = new URL('/equipment', location.origin)
+  url.searchParams.set('item', item.value.id)
+  const code = qrcode(0, 'M')
+  code.addData(url.href)
+  code.make()
+  return code.createDataURL(5, 20)
+})
 const auth = computed(() => store.auth)
 const transfers = computed(() => store.transfers)
 const visibleTabs = computed(() =>
@@ -351,7 +363,13 @@ async function deleteRemark(remark: EquipmentRemark) {
           <span v-if="item.fillComment"> {{ item.fillComment }}</span>
         </p>
 
+        <details v-if="item.id" class="qr">
+          <summary>QR-код карточки</summary>
+          <a :href="qr" download="equipment.gif"><img :src="qr" width="170" alt="Скачать QR-код карточки оборудования"></a>
+        </details>
         <dl class="facts">
+          <div v-if="item.serviceDue"><dt>Следующее ТО</dt><dd>{{ item.serviceDue }}</dd></div>
+          <div v-if="item.calibrationDue"><dt>Следующая поверка</dt><dd>{{ item.calibrationDue }}</dd></div>
           <div>
             <dt>Категория</dt>
             <dd>{{ CATEGORY_LABEL[item.category] }} · {{ equipmentTypeLabel(item) }}</dd>
@@ -510,6 +528,11 @@ async function deleteRemark(remark: EquipmentRemark) {
         <p v-if="remarkFormError" class="error-text panel__foot" role="alert">{{ remarkFormError }}</p>
       </section>
 
+      <section v-else-if="currentTab === 'costs'" class="panel" aria-label="Расходы">
+        <div :ref="bindNestedScroll" class="panel__scroll">
+          <ExpensePanel :key="item.id" :id="item.id" :editable="canEditItem(auth, item)" />
+        </div>
+      </section>
       <section v-else-if="currentTab === 'documents'" class="panel" aria-label="Документы">
         <div :ref="bindNestedScroll" class="panel__scroll">
           <p v-if="!item.documents.length" class="muted">Документов нет</p>

@@ -1,12 +1,15 @@
+import { cached, dequeue, enqueue, pending, storageFor } from './offline'
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
-import { errorMessage as toMessage } from '@/shared/api'
+import { computed, ref, watch } from 'vue'
+import { useRoleStore } from '@/entities/role'
+import { ApiError, errorMessage as toMessage } from '@/shared/api'
 import { reloadStatus } from '@/shared/lib/load-status'
 import { dailyReportsApi } from '../api/reports'
 import type { DailyReport, DailyReportDraft, ReportObjectRef, ReportsMode } from './types'
 
 export const useDailyReportsStore = defineStore('daily-reports', () => {
   const catalog = ref<ReportObjectRef[]>([])
+  const active = ref<ReportObjectRef[]>([])
   const objects = ref<ReportObjectRef[]>([])
   const reports = ref<DailyReport[]>([])
   const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -25,9 +28,62 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
   const saveError = ref('')
   const lastSaved = ref<DailyReport | null>(null)
 
-  const selectedObject = computed(
-    () => catalog.value.find((o) => o.id === selectedObjectId.value) ?? null,
+  const session = useRoleStore()
+  const queue = ref<DailyReportDraft[]>([])
+  const trusted = ref(false)
+  const queueErrors = ref<Record<string, string>>({})
+  function refreshQueue() {
+    const id = session.user?.id
+    trusted.value = !!id && cached()?.id === id
+    try {
+      queue.value = id ? pending(id) : []
+      const activeIds = new Set(queue.value.map((shift) => shift.operationId))
+      for (const id of Object.keys(queueErrors.value)) {
+        if (!activeIds.has(id)) delete queueErrors.value[id]
+      }
+    } catch {
+      queue.value = []
+      saveError.value = 'Не удалось прочитать очередь устройства'
+    }
+  }
+  watch(
+    () => session.user?.id,
+    () => {
+      queueErrors.value = {}
+      clearObject()
+      reports.value = []
+      catalog.value = []
+      active.value = []
+      objects.value = []
+      mode.value = 'create'
+      status.value = 'idle'
+      refreshQueue()
+    },
+    { immediate: true, flush: 'sync' },
   )
+
+  function cancelQueued(draft: DailyReportDraft) {
+    try {
+      if (session.user) dequeue(session.user.id, draft)
+    } catch {
+      saveError.value = 'Не удалось очистить очередь на устройстве'
+    }
+    refreshQueue()
+  }
+  async function flush() {
+    if (saving.value || !session.user || !navigator.onLine) return
+    refreshQueue()
+    const id = session.user.id
+    for (const draft of [...queue.value]) {
+      if (id !== session.user?.id || !navigator.onLine) break
+      const saved = await saveReport(draft)
+      if (!saved && draft.operationId && id === session.user?.id) {
+        queueErrors.value[draft.operationId] = saveError.value
+      }
+    }
+  }
+
+  const selectedObject = computed(() => catalog.value.find((o) => o.id === selectedObjectId.value) ?? null)
 
   const isEmpty = computed(() => status.value === 'ready' && catalog.value.length === 0)
 
@@ -40,10 +96,12 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
     status.value = reloadStatus(status.value)
     errorMessage.value = ''
     try {
-      const [objs, allReports] = await Promise.all([
+      const [objs, available, allReports] = await Promise.all([
+        dailyReportsApi.listObjects('', true),
         dailyReportsApi.listObjects(''),
         dailyReportsApi.listReports(),
       ])
+      active.value = available
       catalog.value = objs
       reports.value = allReports
       status.value = 'ready'
@@ -62,14 +120,21 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
     searchQuery.value = query
     const request = ++searchRequest
     searchError.value = ''
+    if (!navigator.onLine) {
+      const list = mode.value === 'archive' ? catalog.value : active.value
+      objects.value = list.filter((o) =>
+        [o.name, o.location, o.contractName].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+      )
+      return
+    }
     if (!query.trim()) {
       searching.value = false
-      objects.value = catalog.value
+      objects.value = mode.value === 'archive' ? catalog.value : active.value
       return
     }
     searching.value = true
     try {
-      const found = await dailyReportsApi.listObjects(query)
+      const found = await dailyReportsApi.listObjects(query, mode.value === 'archive')
       if (request === searchRequest) objects.value = found
     } catch (e) {
       if (request === searchRequest) searchError.value = toMessage(e, 'Не удалось выполнить поиск')
@@ -80,6 +145,8 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
 
   function setMode(next: ReportsMode) {
     mode.value = next
+    if (next === 'create' && !active.value.some((o) => o.id === selectedObjectId.value)) clearObject()
+    void search(searchQuery.value)
     lastSaved.value = null
     saveError.value = ''
     viewingReport.value = null
@@ -112,7 +179,8 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
   async function loadArchiveDates(objectId: string) {
     archiveError.value = ''
     try {
-      archiveDates.value = await dailyReportsApi.listDates(objectId)
+      const dates = await dailyReportsApi.listDates(objectId)
+      if (selectedObjectId.value === objectId) archiveDates.value = dates
     } catch (e) {
       archiveDates.value = []
       archiveError.value = toMessage(e, 'Не удалось загрузить архив')
@@ -121,11 +189,15 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
 
   async function openArchiveDate(date: string) {
     if (!selectedObjectId.value) return
+    const objectId = selectedObjectId.value
     selectedDate.value = date
     archiveError.value = ''
     try {
-      viewingReport.value = await dailyReportsApi.getByObjectAndDate(selectedObjectId.value, date)
+      const report = await dailyReportsApi.getByObjectAndDate(objectId, date)
+      if (selectedObjectId.value === objectId && selectedDate.value === date && mode.value === 'archive')
+        viewingReport.value = report
     } catch (e) {
+      if (selectedObjectId.value !== objectId || selectedDate.value !== date) return
       viewingReport.value = null
       archiveError.value = toMessage(e, 'Не удалось открыть отчёт')
     }
@@ -140,37 +212,56 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
   }
 
   async function saveReport(draft: DailyReportDraft): Promise<DailyReport | null> {
+    if (saving.value || !session.user) return null
+    if (!draft.operationId && queue.value.some((d) => d.date === draft.date && d.objectId === draft.objectId)) {
+      saveError.value = 'Смена ожидает отправки. Отмените её в очереди перед правкой.'
+      return null
+    }
+    const userId = session.user.id
+    const operationId = draft.operationId || crypto.randomUUID?.() || String(Date.now()) + '-' + Math.random()
+    const submission = { ...draft, operationId, submittedBy: userId }
     saving.value = true
     saveError.value = ''
     try {
-      const { item: saved, bitrixWarning } = await dailyReportsApi.save(draft)
+      const { item: saved, bitrixWarning } = await dailyReportsApi.save(submission)
+      if (session.user?.id !== userId) return null
+      cancelQueued(submission)
+      try {
+        const key = 'erp:shift:' + JSON.stringify([userId, draft.objectId])
+        storageFor(userId).removeItem(key + ':' + draft.date)
+        if (storageFor(userId).getItem(key) === draft.date) storageFor(userId).removeItem(key)
+      } catch {
+        /* server confirmed the write */
+      }
+      reports.value = [saved, ...reports.value.filter((r) => r.id !== saved.id)]
+      if (selectedObjectId.value !== saved.objectId) return saved
       lastSaved.value = saved
-      reports.value = await dailyReportsApi.listReports()
       if (mode.value === 'archive' && selectedObjectId.value) {
         await loadArchiveDates(selectedObjectId.value)
       }
-      if (bitrixWarning) saveError.value = `Отчёт сохранён. ${bitrixWarning}`
+      if (bitrixWarning)
+        saveError.value = 'Отчёт сохранён в ERP. Не удалось отправить комментарий в Битрикс24. Проверьте задачу.'
       return saved
     } catch (e) {
+      if (session.user?.id !== userId) return null
       saveError.value = toMessage(e, 'Не удалось сохранить')
+      if (e instanceof ApiError && e.status === 0) {
+        try {
+          enqueue(userId, submission)
+          refreshQueue()
+        } catch {
+          saveError.value = 'Нет связи. Очередь недоступна, не закрывайте форму.'
+        }
+      }
       return null
     } finally {
       saving.value = false
     }
   }
 
-  async function getPreviousForObject(objectId: string, today: string) {
-    try {
-      const list = await dailyReportsApi.listReports(objectId)
-      return list.find((r) => r.date < today) ?? null
-    } catch (e) {
-      saveError.value = toMessage(e, 'Не удалось загрузить предыдущий отчёт')
-      return null
-    }
-  }
-
   return {
     objects,
+    active,
     reports,
     status,
     errorMessage,
@@ -185,6 +276,12 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
     archiveError,
     viewingReport,
     saving,
+    queue,
+    queueErrors,
+    trusted,
+    refreshQueue,
+    flush,
+    cancelQueued,
     saveError,
     lastSaved,
     isEmpty,
@@ -198,6 +295,5 @@ export const useDailyReportsStore = defineStore('daily-reports', () => {
     openArchiveDate,
     openSavedInArchive,
     saveReport,
-    getPreviousForObject,
   }
 })

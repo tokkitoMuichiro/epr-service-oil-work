@@ -524,7 +524,8 @@ describe('api', () => {
     assert.equal((await call('POST', '/api/reports', 'master', { objectId })).status, 403)
     const saved = await call('POST', '/api/reports', 'admin', {
       objectId,
-      date: '2026-09-29',
+      operationId: 'test-submission',
+      date: '2020-09-29',
       authorName: 'Тест',
       workStartFrom: '08:00',
       workStartTo: '08:30',
@@ -542,7 +543,24 @@ describe('api', () => {
       problems: '',
     })
     assert.equal(saved.status, 200)
-    assert.equal((await call('GET', `/api/reports/${objectId}/2026-09-29`)).json.item.id, saved.json.item.id)
+    const base = `/api/reports/${objectId}/2020-09-29`
+    const original = saved.json.item
+    const replay = await call('POST', '/api/reports', 'admin', original)
+    assert.equal(replay.status, 200)
+    assert.equal(replay.json.item.updatedAt, original.updatedAt)
+    original.operationId = undefined
+    assert.equal((await call('POST', '/api/reports', 'admin', original)).status, 409)
+    const update = { ...original, expectedVersion: original.updatedAt, problems: 'Правка' }
+    const changed = await call('POST', '/api/reports', 'admin', update)
+    assert.equal(changed.status, 200)
+    assert.equal((await call('POST', '/api/reports', 'admin', update)).status, 409)
+    assert.equal((await call('GET', base + '/history')).json.items[0].problems, '')
+    const review = await call('POST', base + '/state', 'admin', { state: 'review', expectedVersion: changed.json.item.updatedAt })
+    assert.equal(review.status, 200)
+    const approve = await call('POST', base + '/state', 'admin', { state: 'approved', expectedVersion: review.json.item.updatedAt })
+    assert.equal(approve.status, 200)
+    assert.equal((await call('POST', '/api/reports', 'admin', { ...update, expectedVersion: approve.json.item.updatedAt })).status, 409)
+    assert.equal((await call('GET', `/api/reports/${objectId}/2020-09-29`)).json.item.id, saved.json.item.id)
   })
 
   it('saves report volumes from the object works and free-text extras', async () => {
@@ -555,7 +573,7 @@ describe('api', () => {
     const [first, second] = object.works
     const saved = await call('POST', '/api/reports', 'admin', {
       objectId: object.id,
-      date: '2026-09-26',
+      date: '2020-09-26',
       authorName: 'Тест',
       workStartFrom: '08:00',
       workStartTo: '08:30',
@@ -731,6 +749,9 @@ describe('api', () => {
     const original = asOffice.permissions as string[]
     const matrix = await call('PATCH', '/api/access/roles/office', 'admin', { permissions: ['reports_view'] })
     assert.deepEqual(matrix.json.item.office, ['reports_view'])
+    const limited = (await call('GET','/api/operations/search?q='+encodeURIComponent('РВС'),'office')).json.items
+    assert.ok(limited.every((hit:{to:string})=>hit.to.startsWith('/reports?')))
+    assert.equal((await call('GET','/api/operations/leads','office')).status,403)
     const [personnel, objects, equipment] = await Promise.all([
       call('GET', '/api/personnel', 'office'),
       call('GET', '/api/reports/objects', 'office'),
@@ -754,6 +775,71 @@ describe('api', () => {
       assert.equal(denied.status, 403)
       assert.match(denied.json.error, /Контракты/)
     }
+  })
+
+  it('enforces the assigned reviewer and records the return reason',async()=>{
+    const isolated=await startApp()
+    try{
+      const request=isolated.call
+      const role = '/api/access/roles/master'
+      await request('PATCH',role,'admin',{permissions:['reports_view','reports_edit']})
+      const obj=(await request('GET','/api/reports/objects')).json.items[0]
+      const path='/api/operations/sites/'+obj.id
+      const {plan}=(await request('GET',path)).json
+      assert.equal((await request('POST',path,'admin',{...plan,reviewer:DEMO_MASTER})).status,200)
+      const draft=(await request('GET','/api/reports?objectId='+obj.id)).json.items[0]
+      const action='/api/reports/'+obj.id+'/'+draft.date+'/state'
+      const pending=await request('POST',action,'admin',{state:'review',expectedVersion:draft.updatedAt})
+      assert.equal(pending.status,200)
+      const payload={state:'returned',expectedVersion:pending.json.item.updatedAt,note:'Уточнить остаток'}
+      assert.equal((await request('POST',action,'admin',payload)).status,403)
+      assert.equal((await request('POST',action,'master',{...payload,note:''})).status,400)
+      assert.equal((await request('POST',action,'master',payload)).json.item.reviewNote,payload.note)
+    }finally{await isolated.close()}
+  })
+
+  it('checks access and optimistic versions for site settings and tasks', async () => {
+    const object = (await call('GET','/api/reports/objects')).json.items[0]
+    const path = '/api/operations/sites/'+object.id
+    const {plan,assets}=(await call('GET',path)).json
+    const link={id:assets[0].id,from:TODAY,to:TODAY}
+    assert.equal((await call('POST',path,'master',plan)).status,403)
+    assert.equal((await call('POST',path,'admin',{...plan,links:[link,link]})).status,409)
+    const saved=await call('POST',path,'admin',{...plan,weekdays:[2],lead:DEMO_MASTER,reviewer:DEMO_ADMIN,links:[link]})
+    assert.equal(saved.status,200)
+    assert.equal((await call('POST',path,'admin',plan)).status,409)
+    const overview=(await call('GET','/api/overview')).json.item as Overview
+    assert.equal(overview.objects?.find(o=>o.objectId===object.id)?.reportExpectedYesterday,false)
+    assert.equal((await call('POST',path,'admin',{...plan,version:saved.json.plan.version})).status,200)
+    const endpoint='/api/operations/tasks'
+    const task=(await call('POST',endpoint,'admin',{objectId:object.id,owner:DEMO_MASTER,deadline:TODAY,title:'Проверить насос'})).json.item
+    const update={version:1,state:'В работе'}
+    assert.equal((await call('POST',endpoint+'/'+task.id,'office',update)).status,403)
+    assert.equal((await call('POST',endpoint+'/'+task.id,'master',update)).json.item.events.length,2)
+    assert.equal((await call('POST',endpoint+'/'+task.id,'master',update)).status,409)
+    const search=(await call('GET','/api/operations/search?q='+encodeURIComponent('Отчёт'))).json
+    assert.equal(search.items.length,Math.min(search.total,25))
+    assert.ok(search.total>0)
+  })
+
+  it('stores count discrepancies and expenses without changing stock or logging free text',async()=>{
+    const state=(await call('GET','/api/equipment/state')).json as EquipmentState
+    const asset=state.items[0]
+    const counts='/api/operations/counts'
+    const row={id:asset.id,expected:asset.quantity,actual:asset.quantity+1}
+    assert.equal((await call('POST',counts,'admin',{rows:[{...row,expected:-1}]})).status,409)
+    assert.equal((await call('POST',counts,'admin',{rows:[row]})).status,200)
+    assert.equal((await call('GET',counts)).json.items[0].rows[0].actual,row.actual)
+    assert.equal((await call('GET','/api/equipment/state')).json.items[0].quantity,asset.quantity)
+    const costs='/api/operations/expenses/'+asset.id
+    const expense={amount:12.34,currency:'RUB',note:'private expense note'}
+    assert.equal((await call('POST',costs,'admin',{...expense,amount:0})).status,400)
+    assert.equal((await call('POST',costs,'admin',expense)).status,200)
+    assert.equal((await call('GET',costs)).json.items[0].amount,12.34)
+    const log=await call('GET','/api/users/audit?action=change_operations')
+    assert.match(log.text,/12\.34/)
+    assert.doesNotMatch(log.text,/private expense note/)
+    assert.equal((await call('GET','/api/users/audit','master')).status,403)
   })
 
   it('builds the overview from the blocks the role can see', async () => {

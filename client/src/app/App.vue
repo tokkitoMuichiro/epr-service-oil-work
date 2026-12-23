@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, watch, onMounted, onUnmounted } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
+import { cached, clearOffline, useDailyReportsStore } from '@/entities/daily-report'
+import OfflineReports from './OfflineReports.vue'
 import { useRoleStore } from '@/entities/role'
 import { useTheme } from '@/features/theme-switch'
 import { isEmbedPath } from '@shared/auth'
@@ -28,6 +30,44 @@ watch(
   },
 )
 
+const reports = useDailyReportsStore()
+function reconnect() {
+  if (session.status === 'error') void retry()
+  else if (session.isAuthenticated) void reports.flush()
+}
+watch(
+  () => session.status,
+  (status) => {
+    if (status === 'authenticated') reconnect()
+  },
+  { immediate: true },
+)
+watch(
+  () => session.user?.id,
+  (id, previous) => {
+    const trusted = cached()
+    if ((previous && id && previous !== id) || (id && trusted && trusted.id !== id)) {
+      try {
+        clearOffline()
+        reports.refreshQueue()
+      } catch {
+        /* blocked storage */
+      }
+    }
+  },
+  { immediate: true },
+)
+function syncTabs(event: StorageEvent) {
+  if (!event.key || event.key === 'erp:trusted-reports') {
+    if (session.status === 'error') location.reload()
+    else reports.refreshQueue()
+  }
+}
+onMounted(() => window.addEventListener('storage', syncTabs))
+onUnmounted(() => window.removeEventListener('storage', syncTabs))
+onMounted(() => window.addEventListener('online', reconnect))
+onUnmounted(() => window.removeEventListener('online', reconnect))
+
 async function retry() {
   await session.load()
   if (session.isAuthenticated) await router.replace(route.fullPath)
@@ -36,6 +76,7 @@ async function retry() {
 
 <template>
   <RouterView v-if="route.meta.isPublic" />
+  <OfflineReports v-else-if="session.status === 'error' && cached()" @retry="retry" />
   <main v-else-if="session.status === 'error'" class="app-error">
     <UiState kind="error" title="Не удалось связаться с сервером" :text="session.errorText">
       <UiButton variant="primary" @click="retry">Повторить</UiButton>

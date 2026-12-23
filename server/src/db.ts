@@ -1,3 +1,4 @@
+import { changes, auditedSnapshots, recordChanges } from './changes.js'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -138,6 +139,10 @@ export function createStorage(db: Database, options: StorageOptions = {}) {
   const deleteFile = db.prepare('DELETE FROM files WHERE bucket = ? AND id = ?')
 
   function save(key: string, state: unknown) {
+    if(changes.getStore() && auditedSnapshots.has(key)){
+      const row = selectSnapshot.get(key)
+      recordChanges(key, row && JSON.parse(String(row.value)), state)
+    }
     upsertSnapshot.run(key, JSON.stringify(state), new Date().toISOString())
   }
 

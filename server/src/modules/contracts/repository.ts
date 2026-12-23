@@ -99,11 +99,11 @@ export function createContractsRepository(storage: Storage, deps: { today?: () =
       return null
     },
 
-    reportObjects(query = ''): ReportObjectRef[] {
+    reportObjects(query = '', archive = false): ReportObjectRef[] {
       const q = query.trim().toLowerCase()
       const refs = contracts.flatMap((c) =>
         c.objects
-          .filter((o) => objectStatus(o) === 'in_progress' && o.bitrixTaskId && !isObjectArchived(c, o))
+          .filter((o) => archive || (objectStatus(o) === 'in_progress' && o.bitrixTaskId && !isObjectArchived(c, o)))
           .map((o) => ({
             id: o.id,
             name: o.name,
@@ -112,7 +112,7 @@ export function createContractsRepository(storage: Storage, deps: { today?: () =
             contractName: c.name,
             customer: c.customer,
             bitrixTaskId: o.bitrixTaskId ?? null,
-            works: o.works.map((w) => ({ id: w.id, title: w.title, unit: w.unit })),
+            works: o.works.map((w) => ({ id: w.id, title: w.title, unit: w.unit, plannedVolume: w.plannedVolume })),
           })),
       )
       if (!q) return refs
