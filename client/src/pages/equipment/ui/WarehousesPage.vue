@@ -55,7 +55,7 @@ const bases = computed(() => {
   })
 })
 
-const resetOn = [bases, sortKey, sortDirection]
+const resetOn = [sortKey, sortDirection]
 const pager = useFitPagination(bases, { resetOn })
 const infinite = useInfiniteWindow(bases, { enabled: isMobile, resetOn })
 const pageItems = computed(() => (isMobile.value ? infinite.pageItems : pager.pageItems))
@@ -115,6 +115,10 @@ function incomingTo(id: string) {
 function keepersOf(w: Warehouse) {
   const names = w.keeperIds.map((id) => shortFullName(store.personName(id))).filter((n) => n && n !== '—')
   return names.join(', ') || 'не назначены'
+}
+
+function hasKeepers(w: Warehouse) {
+  return w.keeperIds.some((id) => store.people.some((p) => p.id === id))
 }
 
 function isMine(w: Warehouse) {
@@ -221,7 +225,7 @@ async function remove(w: Warehouse) {
               <span class="cell cell--address">
                 <UiClipText :text="w.address || '—'" />
               </span>
-              <span class="cell cell--keepers">
+              <span class="cell cell--keepers" :class="{ 'cell--no-keepers': !hasKeepers(w) }">
                 <UiClipText :text="keepersOf(w)" />
               </span>
               <span class="cell cell--total">
@@ -335,7 +339,7 @@ async function remove(w: Warehouse) {
 
 .rows__head {
   flex: 0 0 auto;
-  overflow: auto;
+  overflow: hidden;
   scrollbar-gutter: stable;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--table-head-bg);
@@ -398,6 +402,10 @@ async function remove(w: Warehouse) {
 .cell--keepers {
   min-width: 0;
   color: var(--text-secondary);
+}
+
+.cell--no-keepers {
+  color: var(--status-warn-fg);
 }
 
 .cell--total {
@@ -467,7 +475,7 @@ async function remove(w: Warehouse) {
 .scroll-top {
   position: fixed;
   right: calc(var(--space-4) + var(--safe-right));
-  bottom: calc(var(--space-4) + var(--safe-bottom));
+  bottom: calc(var(--header-height) + var(--space-3) + var(--safe-bottom));
   z-index: var(--z-header);
   display: grid;
   place-items: center;
@@ -517,6 +525,10 @@ async function remove(w: Warehouse) {
 
   .rows__head {
     display: none;
+  }
+
+  .rows__body {
+    scrollbar-gutter: auto;
   }
 
   .rows .rows__item,

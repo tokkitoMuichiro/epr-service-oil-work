@@ -4,8 +4,8 @@ import { RouterLink } from 'vue-router'
 import { addDaysIso, daysBetweenIso } from '@shared/dates'
 import { volumeLag, type OverviewObject } from '@shared/overview'
 import { PROGRESS_LABEL, PROGRESS_TONE, type ProgressTone } from '@shared/schedule'
-import { useAccessStore, useRoleStore } from '@/entities/role'
-import { formatDateRu, formatDateTimeRu } from '@/shared/lib/date'
+import { useAccessStore } from '@/entities/role'
+import { formatDateRu } from '@/shared/lib/date'
 import {
   IconAlert,
   IconCalendar,
@@ -22,7 +22,6 @@ import {
   UiState,
 } from '@/shared/ui'
 import { useOverview } from '../model/use-overview'
-import Tasks from '@/widgets/app-shell/ui/Tasks.vue'
 import MiniSchedule from './MiniSchedule.vue'
 import OverviewPanel from './OverviewPanel.vue'
 
@@ -47,7 +46,6 @@ const BADGE_OF_TONE: Record<ProgressTone, string> = {
 }
 
 const access = useAccessStore()
-const role = useRoleStore()
 const { data, status, errorText, load, objects, inWork, lagging, missing, events } = useOverview()
 
 onMounted(() => {
@@ -119,28 +117,6 @@ const equipmentRows = computed(() => {
   ].filter((row) => row.value > 0)
 })
 
-const tasks = computed(() => {
-  const d = data.value
-  if (!d) return []
-  const priorities = {
-    master: ['reports', 'incoming', 'lag'], storekeeper: ['incoming', 'equipment'],
-    safety_engineer: ['docs', 'training'], office: ['docs', 'lag'], admin: ['review', 'lag', 'docs'],
-  }[role.currentRole]
-  const tasks = [
-    ...(d.reportTasks ?? []).map(t => ({
-      id: 'review', label: [t.action, t.name, formatDateRu(t.date)].join(' · '),
-      to: { path: '/reports', query: { object: t.objectId, date: t.date, archive: '1' } },
-    })),
-    ...kpis.value.flatMap(k => k.id !== 'work' && k.id !== 'incoming' && k.to && k.value > 0
-      ? [{ id: k.id, label: k.label + ' · ' + k.value, to: k.to }] : []),
-    ...equipmentRows.value.map(row => ({
-      id: row.to.includes('incoming') ? 'incoming' : 'equipment', label: row.label + ' · ' + row.value, to: row.to,
-    })),
-  ]
-  const rank = (id: string) => priorities.includes(id) ? priorities.indexOf(id) : priorities.length
-  return tasks.sort((a,b) => rank(a.id) - rank(b.id))
-})
-
 const hiddenAlerts = computed(() => {
   const docs = data.value?.documents
   return docs ? docs.expired + docs.expiring - docs.alerts.length : 0
@@ -197,17 +173,6 @@ const description = computed(() =>
     </UiState>
 
     <template v-else-if="data">
-      <Tasks />
-      <details v-if="tasks.length || data.recent?.length" class="tasks">
-        <summary>Требуют внимания · {{ role.currentRoleLabel }} · {{ tasks.length }}</summary>
-        <RouterLink v-for="(task,index) in tasks" :key="index" class="row" :to="task.to">
-          {{ task.label }} <span aria-hidden="true">→</span>
-        </RouterLink>
-        <h3 v-if="data.recent?.length">Последние изменения</h3>
-        <RouterLink v-for="(event, i) in data.recent" :key="event.at+i" :to="event.to" class="row">
-          {{ formatDateTimeRu(event.at) }} · {{ event.label }}
-        </RouterLink>
-      </details>
       <nav v-if="kpis.length"  class="kpis" aria-label="Ключевые показатели">
         <component
           :is="kpi.to ? RouterLink : 'div'"
@@ -429,9 +394,6 @@ const description = computed(() =>
 </template>
 
 <style scoped>
-.tasks { padding: 10px 14px; background: var(--surface-card); border: 1px solid var(--border-subtle); }
-.tasks summary { font-size: 14px; color: var(--text-link); font-weight: 600; cursor: pointer; }
-.tasks .row { padding-block: 12px; }
 .overview {
   display: flex;
   flex-direction: column;

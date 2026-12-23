@@ -1,6 +1,7 @@
 import type { BitrixConfig } from '../../disk/index.js'
 import { normalizeWebhookUrl } from '../../disk/live.js'
 import { log } from '../../log.js'
+import type { BitrixImStatus } from '../../shared.js'
 
 export interface BitrixImNotifyInput {
   /** Bitrix24 user id (`TO_USER_ID`). */
@@ -11,6 +12,8 @@ export interface BitrixImNotifyInput {
 export interface BitrixIm {
   /** Personal message via `im.notify`. Failures must not throw to callers that need fail-soft. */
   notify(input: BitrixImNotifyInput): Promise<void>
+  /** Whether personal messages can be sent at all; never throws. */
+  check(): Promise<BitrixImStatus>
 }
 
 interface RestBody {
@@ -57,6 +60,25 @@ export function createLiveBitrixIm(options: { webhookUrl: string; fetchImpl?: ty
         log.error('Bitrix im.notify: неожиданная ошибка', error)
       }
     },
+
+    async check() {
+      function failed(error: string): BitrixImStatus {
+        return { mode: 'live', canNotify: false, error }
+      }
+      try {
+        const response = await doFetch(`${base}scope.json`, { method: 'POST' })
+        const body = (await response.json().catch(() => null)) as RestBody | null
+        if (!response.ok || !Array.isArray(body?.result)) {
+          return failed(`Битрикс24 отклонил запрос вебхука (${body?.error ?? response.status})`)
+        }
+        return body.result.includes('im')
+          ? { mode: 'live', canNotify: true, error: null }
+          : failed('У вебхука нет права «Чат и уведомления (im)»')
+      } catch (error) {
+        log.error('Bitrix scope: сеть недоступна', error)
+        return failed('Битрикс24 недоступен')
+      }
+    },
   }
 }
 
@@ -65,6 +87,9 @@ export function createMockBitrixIm(): BitrixIm {
   return {
     async notify() {
       /* no-op */
+    },
+    async check() {
+      return { mode: 'mock', canNotify: false, error: null }
     },
   }
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { TRANSFER_STATUS_LABEL, pluralRu, useEquipmentStore, type TransferStatus } from '@/entities/equipment'
+import { TRANSFER_STATUS_LABEL, useEquipmentStore, type TransferStatus } from '@/entities/equipment'
 import { formatDateTimeRu } from '@/shared/lib/date'
 import { useScrollList } from '@/shared/lib/pagination'
 import { compareLocale, compareNumber, useColumnSort } from '@/shared/lib/sort'
@@ -73,8 +73,6 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
           <EquipmentExportMenu />
         </div>
       </div>
-
-      <p class="count muted ui-fill-chrome">{{ rows.length }} {{ pluralRu(rows.length, 'передача', 'передачи', 'передач') }}</p>
 
       <UiState v-if="!rows.length" title="Передач нет" :icon="IconEquipment" text="Измените фильтры или дождитесь первых передач." />
 
@@ -180,6 +178,7 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
   grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(140px, 0.7fr)) auto;
   gap: var(--space-2);
   align-items: center;
+  margin-bottom: var(--space-3);
 }
 
 .filters input,
@@ -189,12 +188,6 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
 
 .filters__export {
   justify-self: end;
-}
-
-.count {
-  margin: var(--space-3) 0;
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
 }
 
 .history-rows {
@@ -260,7 +253,7 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
 
 .cell--status {
   flex: none;
-  justify-content: flex-end;
+  justify-content: flex-start;
   min-width: 8rem;
   max-width: 8rem;
   overflow: visible;
@@ -281,6 +274,7 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
 @media (max-width: 860px) {
   .filters {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    margin-bottom: var(--space-2);
   }
 
   .filters input {
@@ -289,11 +283,6 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
 
   .filters__export {
     justify-self: end;
-  }
-
-  .count {
-    margin: var(--space-2) 0;
-    font-size: var(--font-size-2xs);
   }
 
   .history-rows .ui-rows__item {
@@ -328,6 +317,7 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
 
   .cell--status {
     grid-area: status;
+    justify-content: flex-end;
     min-width: 0;
     max-width: none;
   }

@@ -47,6 +47,7 @@ withDefaults(
   display: grid;
   gap: var(--space-2);
   place-items: center;
+  align-content: center;
   text-align: center;
   padding: var(--space-10) var(--space-6);
   color: var(--text-secondary);
@@ -100,6 +101,7 @@ withDefaults(
 
 .state--loading {
   place-items: stretch;
+  align-content: start;
   text-align: left;
   padding: var(--space-4) 0;
   animation: state-appear 0.2s ease 0.3s both;

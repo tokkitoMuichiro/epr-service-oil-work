@@ -40,7 +40,7 @@ export interface RepairDigestEvent {
 export type DigestEvent = PendingDigestEvent | RepairDigestEvent
 
 export interface TransferNotifyDeps {
-  im: BitrixIm
+  im: Pick<BitrixIm, 'notify'>
   debounceMs?: number
   /** Test seam for timers. */
   setTimeoutFn?: typeof setTimeout

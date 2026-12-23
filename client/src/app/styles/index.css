@@ -155,9 +155,9 @@
   --font-sans: Montserrat, 'Montserrat Fallback', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-display: var(--font-sans);
   --font-size-2xs: 11px;
-  --font-size-xs: 12px;
-  --font-size-sm: 13px;
-  --font-size-base: 14px;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-base: 13px;
   --font-size-md: 16px;
   --font-size-lg: 18px;
   --font-size-xl: 22px;
@@ -771,12 +771,13 @@ textarea::placeholder {
 }
 
 /* Header lives outside the scrollport — not sticky.
- * overflow + scrollbar-gutter mirror .ui-rows__body so fr-tracks share width. */
+ * scrollbar-gutter mirrors .ui-rows__body so fr-tracks share width; `hidden` keeps the gutter
+ * but never shows a scrollbar in the header itself. */
 .ui-rows__head {
   flex: 0 0 auto;
   min-height: var(--control-height-sm);
   max-height: var(--control-height);
-  overflow: auto;
+  overflow: hidden;
   scrollbar-gutter: stable;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--table-head-bg);
@@ -898,7 +899,8 @@ textarea::placeholder {
 .ui-scroll-top {
   position: fixed;
   right: calc(var(--space-4) + var(--safe-right));
-  bottom: calc(var(--space-4) + var(--safe-bottom));
+  /* Above the mobile bottom navigation. */
+  bottom: calc(var(--header-height) + var(--space-3) + var(--safe-bottom));
   z-index: var(--z-header);
   display: grid;
   place-items: center;
@@ -935,6 +937,10 @@ textarea::placeholder {
 
   .ui-rows__head {
     display: none;
+  }
+
+  .ui-rows__body {
+    scrollbar-gutter: auto;
   }
 
   .ui-rows__item {
@@ -1301,9 +1307,6 @@ textarea::placeholder {
   /* [data-theme] — иначе явная светлая тема (0,2,0) перебьёт мобильную шкалу. */
   :root,
   :root[data-theme] {
-    --font-size-xs: 11px;
-    --font-size-sm: 12px;
-    --font-size-base: 13px;
     --font-size-md: 15px;
     --font-size-lg: 16px;
     --font-size-xl: 19px;

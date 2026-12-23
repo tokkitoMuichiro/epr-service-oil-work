@@ -1742,6 +1742,15 @@ describe('bitrix disk', () => {
     assert.deepEqual((await app.call('GET', '/api/disk/check', 'admin')).json.item, { mode: 'mock', rootPath: 'mock-disk/ERP' })
   })
 
+  it('shows administrators why equipment notifications may reach nobody', async () => {
+    assert.equal((await app.call('GET', '/api/equipment/notifications/check', 'master')).status, 403)
+    const { status, json } = await app.call('GET', '/api/equipment/notifications/check', 'admin')
+    assert.equal(status, 200)
+    assert.equal(json.item.mode, 'mock')
+    assert.equal(json.item.canNotify, false)
+    assert.ok(Array.isArray(json.item.warehousesWithoutKeepers))
+  })
+
   it('uploads through the Bitrix REST API in live mode', async () => {
     const bitrix = createFakeBitrix()
     const live = await startApp({ disk: () => createLiveDisk({ webhookUrl: FAKE_WEBHOOK, fetchImpl: bitrix.fetchImpl }) })

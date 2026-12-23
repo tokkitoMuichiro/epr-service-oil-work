@@ -139,7 +139,9 @@ const visible = computed(() =>
   ),
 )
 
-const resetOn = [query, kindFilter, sortKey, sortDirection, () => props.category, () => props.items]
+/** Page and scroll reset when the user opens another list, not when a background refresh brings new data. */
+const listScope = computed(() => [route.path, route.query.filter, route.query.userId].join('|'))
+const resetOn = [query, kindFilter, sortKey, sortDirection, () => props.category, listScope]
 const pager = useFitPagination(visible, { resetOn })
 const infinite = useInfiniteWindow(visible, { enabled: isMobile, resetOn })
 const pageItems = computed(() => (isMobile.value ? infinite.pageItems : pager.pageItems))
@@ -198,7 +200,7 @@ watch(isMobile, () => {
   showScrollTop.value = false
 })
 
-watch([query, kindFilter, () => props.category, () => props.items], () => {
+watch([query, kindFilter, () => props.category, listScope], () => {
   if (listRef.value) listRef.value.scrollTop = 0
   showScrollTop.value = false
 })
@@ -473,7 +475,16 @@ function onTransferred() {
 </template>
 
 <style scoped>
-.condition-text { line-height: 1.15; font-size: 12px; display: flex; align-items: center; gap: 4px; white-space: normal; }
+.condition-text {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
+}
+
 .board {
   gap: var(--space-3);
   min-width: 0;
@@ -553,7 +564,7 @@ function onTransferred() {
   --check-col: var(--tap-size);
   --name-col: minmax(0, 2.65fr);
   --id-col: minmax(0, 0.9fr);
-  --condition-col: 7.4rem;
+  --condition-col: 9.5rem;
   --docs-col: 3.5rem;
   --owner-col: minmax(0, 1.05fr);
   --actions-col: var(--ui-rows-actions);
@@ -608,7 +619,7 @@ function onTransferred() {
   flex: 0 0 auto;
   min-height: var(--control-height-sm);
   max-height: var(--control-height-sm);
-  overflow: auto;
+  overflow: hidden;
   scrollbar-gutter: stable;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--table-head-bg);
@@ -685,7 +696,11 @@ function onTransferred() {
   min-width: 0;
 }
 
-.cell--condition,
+.cell--condition {
+  justify-content: flex-start;
+  min-width: 0;
+}
+
 .cell--docs {
   justify-content: center;
   min-width: 0;
@@ -792,7 +807,7 @@ function onTransferred() {
 .scroll-top {
   position: fixed;
   right: calc(var(--space-4) + var(--safe-right));
-  bottom: calc(var(--space-4) + var(--safe-bottom));
+  bottom: calc(var(--header-height) + var(--space-3) + var(--safe-bottom));
   z-index: var(--z-header);
   display: grid;
   place-items: center;
@@ -842,7 +857,7 @@ function onTransferred() {
   }
 
   .toolbar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     gap: var(--space-2);
   }
 
@@ -880,7 +895,7 @@ function onTransferred() {
       'check name name'
       'check condition action'
       'check owner docs';
-    align-items: start;
+    align-items: center;
     max-height: none;
     height: auto;
     margin-bottom: var(--space-1);
@@ -896,6 +911,10 @@ function onTransferred() {
       'check name name'
       'check condition action'
       'check docs action';
+  }
+
+  .rows__body {
+    scrollbar-gutter: auto;
   }
 
   .cell--check {
@@ -952,8 +971,10 @@ function onTransferred() {
 
   .cell--docs {
     grid-area: docs;
+    justify-self: end;
     min-width: 1.5rem;
     max-width: 1.5rem;
+    margin-right: var(--space-2);
   }
 
   .cell--owner {

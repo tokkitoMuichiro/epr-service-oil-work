@@ -6,7 +6,6 @@ import { addDaysIso, todayIso } from '@shared/dates'
 import { performance, shiftDays, type SiteView } from '@shared/operations'
 import { http, errorMessage } from '@/shared/api'
 import { UiDialog, UiButton } from '@/shared/ui'
-import Tasks from '@/widgets/app-shell/ui/Tasks.vue'
 
 const props = defineProps<{ object: ContractObject; days: ReportDay[] }>()
 const access = useAccessStore()
@@ -19,7 +18,7 @@ const month = ref(date.value.slice(0, 7))
 const error = ref('')
 const busy = ref(false)
 const tab = ref('Смена')
-const tabs = computed(() => ['Смена', 'Календарь', 'Объёмы', 'Поручения', ...(admin.value ? ['Настройки'] : [])])
+const tabs = computed(() => ['Смена', 'Календарь', 'Объёмы', ...(admin.value ? ['Настройки'] : [])])
 const url = computed(() => '/operations/sites/' + encodeURIComponent(props.object.id))
 const linked = computed(() =>
   data.value?.assets.filter((a) =>
@@ -189,7 +188,6 @@ watch(date, (v) => {
           </article>
           <p v-if="!metrics.length">Виды работ пока не заданы.</p>
         </template>
-        <Tasks v-if="tab === 'Поручения'" :object-id="object.id" :lead="data.plan.lead" />
         <form v-if="tab === 'Настройки'" @submit.prevent="load(true)">
           <label
             >Ответственный

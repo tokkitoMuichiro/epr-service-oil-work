@@ -1,3 +1,4 @@
+import type { EquipmentNotifyCheck } from '@shared/notifications'
 import { apiUrl, downloadFile, http } from '@/shared/api'
 import type {
   BitrixExportResult,
@@ -23,6 +24,10 @@ interface One<T> {
 export const equipmentApi = {
   state(): Promise<EquipmentState> {
     return http.get<EquipmentState>('/equipment/state')
+  },
+
+  async checkNotifications(): Promise<EquipmentNotifyCheck> {
+    return (await http.get<One<EquipmentNotifyCheck>>('/equipment/notifications/check')).item
   },
 
   async create(draft: EquipmentDraft): Promise<EquipmentItem> {

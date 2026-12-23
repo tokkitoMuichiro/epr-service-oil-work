@@ -240,7 +240,7 @@ export function createApp(options: AppOptions = {}) {
     access.guard('reports'),
     reportsRouter(reports, contracts, { tasks: bitrixTasks, audit, plans, background: Boolean(options.diskSyncMs) }),
   )
-  api.use('/equipment', equipmentRouter(equipment))
+  api.use('/equipment', equipmentRouter(equipment, { access, bitrixIm }))
   api.use('/personnel', access.guard('personnel'), personnelRouter(personnel))
   api.use('/qualifications', qualificationsRouter(personnel, access))
   api.use('/brigades', access.guard('brigades'), brigadesRouter(personnel))

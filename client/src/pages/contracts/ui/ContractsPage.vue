@@ -400,7 +400,7 @@ const isDialogOpen = computed(
             Архив <span class="ui-segmented__count">{{ counts.archive }}</span>
           </button>
         </div>
-        <RouterLink class="view-link" :to="{ query: listMode ? {} : { mode: 'list' } }">{{ listMode ? 'График' : 'Список объектов' }}</RouterLink>
+        <RouterLink class="view-link" :to="{ query: listMode ? {} : { mode: 'list' } }"><template v-if="listMode">График</template><template v-else>Список<span class="ui-hide-mobile">&nbsp;объектов</span></template></RouterLink>
       </template>
     </PageHeader>
 

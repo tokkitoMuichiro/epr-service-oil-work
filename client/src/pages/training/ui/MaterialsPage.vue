@@ -365,6 +365,8 @@ async function openMaterial(material: TrainingMaterial) {
 }
 
 .materials-rows {
+  /* Three icon buttons; the default column fits two. */
+  --ui-rows-actions: calc(3 * var(--control-height));
   --ui-rows-columns: minmax(0, 1.6fr) minmax(0, 1.1fr) var(--ui-rows-actions);
 }
 

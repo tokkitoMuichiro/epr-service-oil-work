@@ -60,8 +60,6 @@ const isCollapsed = computed(() => menuPreference.value === null ? compactDeskto
 const openGroups = ref<string[]>([])
 const railPopover = ref<{ id: string; top: number } | null>(null)
 const search = ref<InstanceType<typeof QuickSearch>>()
-const density = ref(localStorage.getItem('erp-density') || 'standard')
-watch(density, value => localStorage.setItem('erp-density', value))
 const menuButton = ref<HTMLButtonElement | null>(null)
 const drawerClose = ref<HTMLButtonElement | null>(null)
 
@@ -256,7 +254,7 @@ onUnmounted(() => {
 
 <template>
   <div
-    class="shell" :data-density="density"
+    class="shell"
     :class="{
       'shell--nav-open': mobileOpen,
       'shell--rail': isRail,
@@ -334,14 +332,9 @@ onUnmounted(() => {
       </div>
 
       <nav class="nav" aria-label="Основная навигация">
-        <button class="nav__link" title="Поиск по ERP · Ctrl+K" @click="closeMobile(); search?.open()">
+        <button class="nav__link nav__search" title="Поиск по ERP · Ctrl+K" @click="closeMobile(); search?.open()">
           <IconSearch class="nav__icon" /><span v-if="!isRail">Поиск · Ctrl+K</span>
         </button>
-        <select v-if="!isRail && !isMobile" v-model="density" class="density" aria-label="Плотность интерфейса">
-          <option value="compact">Компактная</option>
-          <option value="standard">Стандартная</option>
-          <option value="large">Комфортная</option>
-        </select>
         <RouterLink
           v-for="item in topLinks"
           :key="item.to"
@@ -474,9 +467,6 @@ onUnmounted(() => {
 
 <style scoped>
 button.nav__link, .mobile-links button { border: 0; background: transparent; cursor: pointer; }
-.density { background: var(--surface-inverse); color: var(--text-on-inverse-muted); font-size: 12px; min-height: 34px; padding-inline: 8px; }
-.shell[data-density="compact"] { --font-size-xs: 11px; --font-size-sm: 12px; --font-size-base: 13px; }
-.shell[data-density="large"] { --font-size-xs: 13px; --font-size-sm: 14px; --font-size-base: 16px; --control-height: 46px; --control-height-sm: 44px; }
 .mobile-links { display: none; }
 .mobile-links .router-link-exact-active { color: var(--text-link); font-weight: 700; }
 .shell {
@@ -590,6 +580,12 @@ button.nav__link, .mobile-links button { border: 0; background: transparent; cur
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
+}
+
+.nav .nav__search {
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-inverse);
+  border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .nav__icon-wrap {
@@ -885,10 +881,21 @@ button.nav__link, .mobile-links button { border: 0; background: transparent; cur
   .shell--rail {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: calc(var(--header-height) + var(--safe-top)) minmax(0, 1fr) auto;
-    height: 100vh;
-    height: 100dvh;
+    /* Pinned to the viewport instead of 100dvh: an installed iOS PWA reports a short dvh
+     * right after launch, which left the bottom navigation floating above the screen edge. */
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
     min-height: 0;
     overflow: hidden;
+  }
+
+  @media (display-mode: standalone) {
+    .shell,
+    .shell--rail {
+      min-height: 100vh;
+    }
   }
 
   .mobile-links {

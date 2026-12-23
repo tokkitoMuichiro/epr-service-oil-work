@@ -10,9 +10,10 @@ test('доверенное устройство открывает две сме
   await page.locator('.objects__item').first().waitFor()
   const objects = (await (await page.request.get('/api/reports/objects')).json()).items
   expect(objects.length).toBeGreaterThanOrEqual(2)
-  await page.getByText('Работа без сети').click()
-  await page.getByRole('button', { name: 'Подтвердить' }).click()
-  await expect(page.getByText(/Доверенное устройство/)).toBeVisible()
+  await page.getByRole('button', { name: 'Включить офлайн-режим' }).click()
+  await page.getByRole('button', { name: 'Включить', exact: true }).click()
+  await expect(page.getByText(/Офлайн-режим включён на 7 дней/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Выключить офлайн-режим' })).toBeVisible()
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready
   })
