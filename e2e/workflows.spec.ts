@@ -1,3 +1,4 @@
+import qrcode from 'qrcode-generator'
 import { expect, test } from '@playwright/test'
 
 test('смена сохраняет черновик по дате и переживает архив на телефоне', async ({ page }) => {
@@ -29,11 +30,11 @@ test('смена сохраняет черновик по дате и переж
 test('обзор ведёт к фильтрам ремонта и просроченных документов', async ({ page }) => {
   await page.goto('/')
   await page.getByText('Требуют ремонта', { exact: true }).click()
-  await expect(page.locator('.quick-links .chosen')).toHaveText('Требуют ремонта')
+  await expect(page.getByLabel('Фильтр оборудования')).toHaveValue('repair')
   await expect(page.locator('.condition-text').first()).toContainText('Требует ремонта')
   await page.goBack()
   await page.getByText('Сотрудники с просрочками', { exact: true }).click()
-  await expect(page.locator('.quick-links .chosen')).toContainText('Просрочены')
+  await expect(page.locator('.legend__filter')).toHaveText('Просроченные документы')
 })
 
 test('поиск и переход в карточку оборудования по ссылке', async ({ page }) => {
@@ -73,16 +74,24 @@ test('смена без связи отправляется при восста�
   await expect(page.getByLabel('Предполагаемое завершение работ')).toHaveValue('2020-08-25')
 })
 
-test('сверка имущества распознаёт ссылку и не считает одну позицию дважды', async ({ page }) => {
+test('сверка читает QR с фото и не считает одну позицию дважды', async ({ page }) => {
   await page.goto('/equipment/all')
   const response = await page.request.get('/api/equipment/state')
   const state = await response.json()
   const asset = state.items.find((i: { category: string }) => i.category === 'EQUIPMENT')
   await page.getByRole('button', { name: 'Сверка', exact: true }).click()
+  const qr = qrcode(0, 'M')
+  qr.addData(new URL('/equipment?item=' + asset.id, page.url()).href)
+  qr.make()
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Сканировать QR' }).click()
+  await (await chooser).setFiles({
+    name: 'qr.gif',
+    mimeType: 'image/gif',
+    buffer: Buffer.from(qr.createDataURL(5, 20).split(',')[1], 'base64'),
+  })
+  await expect(page.getByText(/Найдено 1 из/)).toBeVisible()
   const code = page.getByLabel('Код имущества')
-  await code.fill(new URL('/equipment?item=' + asset.id, page.url()).href)
-  await code.press('Enter')
-  await expect(page.getByText('Отмечено 1 из', { exact: false })).toBeVisible()
   await code.fill(asset.id)
   await code.press('Enter')
   await expect(page.getByText(/Уже отмечено/)).toBeVisible()

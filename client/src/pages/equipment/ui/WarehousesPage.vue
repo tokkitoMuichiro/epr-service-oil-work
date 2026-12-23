@@ -287,7 +287,7 @@ async function remove(w: Warehouse) {
 .list {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: calc(var(--control-height) * 6);
+  min-height: 0;
   max-width: 100%;
   overflow-x: clip;
 }

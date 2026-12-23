@@ -50,13 +50,16 @@ withDefaults(
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-3);
   min-height: calc(var(--control-height) + 8px);
-  padding: 0 var(--space-4);
+  padding: var(--space-1) var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .panel__head h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: var(--space-2);

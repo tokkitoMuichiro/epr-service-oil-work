@@ -48,8 +48,6 @@ const form = reactive({
   name: '',
   type: 'SERIAL' as EquipmentType,
   factoryNumber: '',
-  serviceDue: '',
-  calibrationDue: '',
   quantity: 1,
   condition: 'OK' as EquipmentCondition,
   conditionNote: '',
@@ -100,9 +98,9 @@ const ownerWarehouses = computed(() =>
 const draft = computed<EquipmentDraft>(() => ({ category: category.value, ...form }))
 
 const patch = computed<EquipmentPatch>(() => {
-  if (isVehicle.value) return { serviceDue: form.serviceDue, name: form.name, plateNumber: form.plateNumber, vehicleKind: form.vehicleKind }
+  if (isVehicle.value) return { name: form.name, plateNumber: form.plateNumber, vehicleKind: form.vehicleKind }
   if (isCard.value) return { name: form.name, cardKind: form.cardKind, cardNumber: form.cardNumber }
-  return { serviceDue: form.serviceDue, calibrationDue: form.calibrationDue, name: form.name, type: form.type, factoryNumber: form.factoryNumber, quantity: form.quantity }
+  return { name: form.name, type: form.type, factoryNumber: form.factoryNumber, quantity: form.quantity }
 })
 
 const error = computed(() => {
@@ -119,8 +117,6 @@ function reset() {
   files.value = []
   filesError.value = ''
   const item = props.item
-  form.serviceDue = item?.serviceDue ?? ''
-  form.calibrationDue = item?.calibrationDue ?? ''
   form.name = item?.name ?? ''
   form.type = item?.type ?? 'SERIAL'
   form.factoryNumber = item?.category === 'EQUIPMENT' ? (item.factoryNumber ?? '') : ''
@@ -255,8 +251,6 @@ async function save() {
       </template>
 
       <template v-if="isVehicle || (!isCard && form.type === 'SERIAL')">
-        <label>Следующее ТО<input type="date" v-model="form.serviceDue" /></label>
-        <label v-if="!isVehicle">Следующая поверка<input type="date" v-model="form.calibrationDue" /></label>
       </template>
       <template v-if="!isEdit">
         <label v-if="!isCard">

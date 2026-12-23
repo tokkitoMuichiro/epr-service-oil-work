@@ -62,11 +62,11 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
       <div class="filters ui-fill-chrome">
         <input v-model="query" class="ui-control" type="search" placeholder="Поиск: позиция, откуда, куда" aria-label="Поиск" />
         <select v-model="actor" class="ui-control" aria-label="Кто передал">
-          <option value="">Все сотрудники</option>
+          <option value="">Автор</option>
           <option v-for="name in actors" :key="name" :value="name">{{ name }}</option>
         </select>
         <select v-model="status" class="ui-control" aria-label="Статус">
-          <option value="">Все статусы</option>
+          <option value="">Статус</option>
           <option v-for="(label, value) in TRANSFER_STATUS_LABEL" :key="value" :value="value">{{ label }}</option>
         </select>
         <div class="filters__export">
@@ -280,7 +280,7 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
 
 @media (max-width: 860px) {
   .filters {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   }
 
   .filters input {
@@ -288,7 +288,6 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
   }
 
   .filters__export {
-    grid-column: 1 / -1;
     justify-self: end;
   }
 
@@ -297,14 +296,18 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
     font-size: var(--font-size-2xs);
   }
 
-  .history-rows {
-    --ui-rows-columns: minmax(0, 1fr) max-content max-content;
+  .history-rows .ui-rows__item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'name name' 'route status';
+    max-height: none;
+    height: auto;
+    gap: var(--space-1) var(--space-2);
+    padding-block: var(--space-2);
   }
 
-  .history-rows .ui-rows__item {
-    grid-template-columns: var(--ui-rows-columns);
-    grid-template-areas: 'name route status';
-    max-height: var(--control-height);
+  .photos, .cell--route :deep(.clip-text__label) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .cell--name {
@@ -319,12 +322,14 @@ function nameTip(t: { equipmentName: string; factoryNumber?: string | null }) {
     display: flex;
     grid-area: route;
     min-width: 0;
-    max-width: 10rem;
+    max-width: none;
     color: var(--text-secondary);
   }
 
   .cell--status {
     grid-area: status;
+    min-width: 0;
+    max-width: none;
   }
 
   .cell--date,

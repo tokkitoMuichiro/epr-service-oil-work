@@ -368,8 +368,6 @@ async function deleteRemark(remark: EquipmentRemark) {
           <a :href="qr" download="equipment.gif"><img :src="qr" width="170" alt="Скачать QR-код карточки оборудования"></a>
         </details>
         <dl class="facts">
-          <div v-if="item.serviceDue"><dt>Следующее ТО</dt><dd>{{ item.serviceDue }}</dd></div>
-          <div v-if="item.calibrationDue"><dt>Следующая поверка</dt><dd>{{ item.calibrationDue }}</dd></div>
           <div>
             <dt>Категория</dt>
             <dd>{{ CATEGORY_LABEL[item.category] }} · {{ equipmentTypeLabel(item) }}</dd>

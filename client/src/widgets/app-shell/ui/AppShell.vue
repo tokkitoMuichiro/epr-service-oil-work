@@ -6,7 +6,7 @@ import { equipmentPermissionsOf, useAccessStore, useRoleStore, type AccessBlock 
 import { NotificationBell, NotificationsPanel, NotificationToasts } from '@/features/notifications'
 import { ThemeSwitch } from '@/features/theme-switch'
 import { APP_NAME } from '@/shared/config'
-import { useIsMobile } from '@/shared/lib/media'
+import { useIsMobile, useMediaQuery } from '@/shared/lib/media'
 import { useEscape, useScrollLock } from '@/shared/lib/scroll-lock'
 import {
   AppLogo,
@@ -54,7 +54,9 @@ const access = useAccessStore()
 const roleStore = useRoleStore()
 const mobileOpen = ref(false)
 const isMobile = useIsMobile()
-const isCollapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1')
+const compactDesktop = useMediaQuery('(max-width: 1279px)')
+const menuPreference = ref(localStorage.getItem(SIDEBAR_COLLAPSED_KEY))
+const isCollapsed = computed(() => menuPreference.value === null ? compactDesktop.value : menuPreference.value === '1')
 const openGroups = ref<string[]>([])
 const railPopover = ref<{ id: string; top: number } | null>(null)
 const search = ref<InstanceType<typeof QuickSearch>>()
@@ -182,11 +184,11 @@ const pageTitle = computed(() => {
 })
 
 function toggleCollapsed() {
-  isCollapsed.value = !isCollapsed.value
+  menuPreference.value = isCollapsed.value ? '0' : '1'
   closeRailPopover()
 }
 
-watch(isCollapsed, (collapsed) => localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0'))
+watch(menuPreference, (value) => { if (value !== null) localStorage.setItem(SIDEBAR_COLLAPSED_KEY, value) })
 
 watch(isMobile, (mobile) => {
   if (!mobile) mobileOpen.value = false
@@ -455,8 +457,14 @@ onUnmounted(() => {
 
     <nav v-if="isMobile" class="mobile-links" aria-label="Быстрые переходы">
       <RouterLink v-for="link in topLinks.filter(l => l.to !== '/personnel')" :key="link.to" :to="link.to">{{ link.label }}</RouterLink>
-      <button @click="search?.open()">Поиск</button>
-      <button @click="openMobile">Ещё</button>
+      <button class="mobile-links__search" type="button" @click="search?.open()">
+        <IconSearch :size="16" aria-hidden="true" />
+        Поиск
+      </button>
+      <button type="button" :aria-expanded="mobileOpen" @click="openMobile">
+        <IconMenu :size="16" aria-hidden="true" />
+        Ещё
+      </button>
     </nav>
     <QuickSearch ref="search" />
     <NotificationsPanel />
@@ -469,8 +477,7 @@ button.nav__link, .mobile-links button { border: 0; background: transparent; cur
 .density { background: var(--surface-inverse); color: var(--text-on-inverse-muted); font-size: 12px; min-height: 34px; padding-inline: 8px; }
 .shell[data-density="compact"] { --font-size-xs: 11px; --font-size-sm: 12px; --font-size-base: 13px; }
 .shell[data-density="large"] { --font-size-xs: 13px; --font-size-sm: 14px; --font-size-base: 16px; --control-height: 46px; --control-height-sm: 44px; }
-.mobile-links { display: flex; background: var(--surface-card); color: var(--text-secondary); border-top: 1px solid var(--border-subtle); padding-bottom: var(--safe-bottom); }
-.mobile-links > * { flex: 1; display: grid; place-items: center; min-height: 44px; font-size: 12px; color: inherit; }
+.mobile-links { display: none; }
 .mobile-links .router-link-exact-active { color: var(--text-link); font-weight: 700; }
 .shell {
   display: grid;
@@ -878,9 +885,43 @@ button.nav__link, .mobile-links button { border: 0; background: transparent; cur
   .shell--rail {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: calc(var(--header-height) + var(--safe-top)) minmax(0, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .mobile-links {
+    grid-row: 3;
+    grid-column: 1;
+    display: flex;
+    background: var(--surface-card);
+    color: var(--text-secondary);
+    border-top: 1px solid var(--border-subtle);
+    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+  }
+
+  .mobile-links > * {
+    flex: 1 1 0;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 2px;
+    text-align: center;
+    white-space: nowrap;
+    font-size: clamp(10px, 3.2vw, 12px);
+    color: inherit;
+  }
+
+  .mobile-links > button { align-content: center; gap: 2px; }
+  .mobile-links .mobile-links__search {
+    border-inline-start: 1px solid var(--border-subtle);
+    color: var(--text-link);
   }
 
   .shell__topbar {
+    grid-area: 1 / 1;
     display: flex;
     align-items: center;
     gap: var(--space-1);
@@ -980,7 +1021,10 @@ button.nav__link, .mobile-links button { border: 0; background: transparent; cur
   }
 
   .shell__main {
-    padding: var(--space-3) calc(var(--space-3) + var(--safe-right)) calc(var(--space-5) + var(--safe-bottom))
+    grid-area: 2 / 1;
+    scrollbar-gutter: auto;
+    overflow-y: auto;
+    padding: var(--space-3) calc(var(--space-3) + var(--safe-right)) var(--space-2)
       calc(var(--space-3) + var(--safe-left));
   }
 }

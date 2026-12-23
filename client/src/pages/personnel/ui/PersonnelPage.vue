@@ -7,6 +7,9 @@ import { BrigadeStatusBadge, useBrigadesStore } from '@/entities/brigade'
 import { useContractsStore } from '@/entities/contract'
 import {
   EMPLOYMENT_STATUS_LABEL,
+  WORKER_STATUS_LABEL,
+  type EmploymentStatus,
+  type WorkerStatus,
   TRAINING_EXPIRING_DAYS,
   WorkerStatusBadge,
   formatRuPhone,
@@ -65,30 +68,51 @@ function testingOf(workerId: string): TestingMark {
 
 const route = useRoute()
 const router = useRouter()
-const groups = [
-  ['','Все'], ['working','На объектах'], ['free','Свободны'], ['vacation','Отпуск'],
-  ['expired','Просрочены'], ['expiring','Истекают'],
-] as const
-function group(key: string) {
-  return workers.value.filter(w => {
-    if (key === 'working' || key === 'free') return w.employment === 'active' && w.status === key
-    if (key === 'vacation') return w.employment === key
-    if (key === 'expired' || key === 'expiring') return workerAttention(w, today.value) === key
-    return true
+type DocumentFilter = '' | 'expired' | 'expiring'
+
+const legacy = computed(() => route.query.filter)
+const documentsFilter = computed<DocumentFilter>(() =>
+  legacy.value === 'expired' || legacy.value === 'expiring' ? legacy.value : '',
+)
+const routeEmployment = computed(() => {
+  const value = route.query.employment
+  if (typeof value === 'string' && Object.hasOwn(EMPLOYMENT_STATUS_LABEL, value)) return value as EmploymentStatus
+  if (legacy.value === 'vacation') return 'vacation'
+  if (legacy.value === 'working' || legacy.value === 'free') return 'active'
+  return ''
+})
+const routeStatus = computed(() => {
+  const value = route.query.status
+  if (typeof value === 'string' && Object.hasOwn(WORKER_STATUS_LABEL, value)) return value as WorkerStatus
+  return legacy.value === 'working' || legacy.value === 'free' ? legacy.value : ''
+})
+
+function setFilters(employment: EmploymentStatus | '', status: WorkerStatus | '', documents: DocumentFilter) {
+  void router.push({
+    query: { ...route.query, employment: employment || undefined, status: status || undefined, filter: documents || undefined },
   })
 }
-const quick = computed(() => String(route.query.filter ?? ''))
+
+const employmentFilter = computed({
+  get: () => routeEmployment.value,
+  set: value => setFilters(value, routeStatus.value, documentsFilter.value),
+})
+const statusFilter = computed({
+  get: () => routeStatus.value,
+  set: value => setFilters(routeEmployment.value, value, documentsFilter.value),
+})
+const filteredWorkers = computed(() => documentsFilter.value
+  ? workers.value.filter(worker => workerAttention(worker, today.value) === documentsFilter.value)
+  : workers.value)
 watch([() => route.query.worker, status], ([id, state]) => {
   if (state === 'ready' && typeof id === 'string' && workers.value.some(w => w.id === id)) {
     personnel.openProfile(id)
     void router.replace({ query: { ...route.query, worker: undefined } })
   }
 }, { immediate: true })
-const list = useWorkerList(computed(() => group(quick.value)), brigadeName, testingOf)
+const list = useWorkerList(filteredWorkers, employmentFilter, statusFilter, brigadeName, testingOf)
 const {
   query,
-  employmentFilter,
-  statusFilter,
   brigadeFilter,
   testingFilter,
   sortKey,
@@ -96,6 +120,11 @@ const {
   rows,
   activeFilterCount,
 } = list
+
+function resetWorkerFilters() {
+  list.resetFilters()
+  setFilters('', '', '')
+}
 
 const COLUMNS: { key: WorkerSortKey; label: string }[] = [
   { key: 'fullName', label: 'ФИО' },
@@ -112,7 +141,7 @@ function ariaSort(key: WorkerSortKey) {
 }
 
 const workerList = useScrollList(rows, {
-  resetOn: [quick, query, employmentFilter, statusFilter, brigadeFilter, testingFilter, sortKey, sortDirection],
+  resetOn: [documentsFilter, query, employmentFilter, statusFilter, brigadeFilter, testingFilter, sortKey, sortDirection],
 })
 
 const brigadeList = useBrigadeList(brigades, assignments, today, (id) => personnel.workerName(id))
@@ -235,7 +264,7 @@ function openCreateBrigade() {
             <input
               v-model="query"
               type="search"
-              placeholder="Поиск: ФИО, должность, телефон, бригада"
+              :placeholder="workerList.isMobile ? 'Поиск' : 'Поиск сотрудников'"
               aria-label="Поиск сотрудников"
               @keydown.esc="query = ''"
             />
@@ -257,20 +286,21 @@ function openCreateBrigade() {
             v-model:testing="testingFilter"
             :show-testing="showTraining"
             :brigades="brigades"
-            :active-count="activeFilterCount"
-            @reset="list.resetFilters"
+            :documents="documentsFilter"
+            :active-count="activeFilterCount + Number(Boolean(documentsFilter))"
+            @update:documents="setFilters(employmentFilter, statusFilter, $event)"
+            @reset="resetWorkerFilters"
           />
         </div>
 
-        <nav class="quick-links ui-fill-chrome" aria-label="Быстрые фильтры персонала">
-          <RouterLink v-for="[key,label] in groups" :key="key" :class="{ chosen: key === quick }"
-            :to="{ query: { filter: key || undefined } }">{{ label }} · {{ group(key).length }}</RouterLink>
-        </nav>
         <div class="legend ui-fill-chrome">
-          <span>
+          <span v-if="!documentsFilter">
             <i class="legend__swatch legend__swatch--expiring" />Документ истекает<span class="ui-hide-mobile">&nbsp;в течение {{ TRAINING_EXPIRING_DAYS }} дней</span>
           </span>
-          <span><i class="legend__swatch legend__swatch--expired" />Документ просрочен</span>
+          <span v-if="!documentsFilter"><i class="legend__swatch legend__swatch--expired" />Документ просрочен</span>
+          <span v-if="documentsFilter" class="legend__filter">
+            {{ documentsFilter === 'expired' ? 'Просроченные документы' : 'Документы с истекающим сроком' }}
+          </span>
           <span class="legend__count">Показано: {{ workerList.pageItems.length }} из {{ rows.length }}</span>
         </div>
 
@@ -313,8 +343,8 @@ function openCreateBrigade() {
                 <span class="ui-rows__cell ui-rows__cell--name cell--fullName">
                   <UiAvatar v-if="!workerList.isMobile" :name="w.fullName" :src="personnelApi.photoUrl(w)" />
                   <UiClipText tag="strong" :text="shortFullName(w.fullName)" />
-                  <small v-if="workerAttention(w, today)" :title="workerAttention(w,today) === 'expired' ? 'Просроченные документы' : 'Срок истекает'">
-                    {{ workerAttention(w,today) === 'expired' ? 'Проср.' : 'Истек.' }}
+                  <small v-if="workerAttention(w, today)" class="doc-mark" :title="workerAttention(w,today) === 'expired' ? 'Просроченные документы' : 'Срок истекает'">
+                    <span class="doc-mark__label">{{ workerAttention(w,today) === 'expired' ? 'Просрочено' : 'Истекает' }}</span>
                     {{ w.documents.filter(d => trainingDocState(d.expiresAt,today) === workerAttention(w,today)).length }}
                   </small>
                 </span>
@@ -480,11 +510,11 @@ function openCreateBrigade() {
 }
 
 .workers-rows {
-  --ui-rows-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 7rem);
+  --ui-rows-columns: minmax(0, 2.6fr) minmax(0, 1.6fr) minmax(0, 1.4fr) minmax(0, 8.5rem) minmax(0, 1.35fr) minmax(0, 1.25fr);
 }
 
 .workers-rows--testing {
-  --ui-rows-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 7rem)
+  --ui-rows-columns: minmax(0, 2.6fr) minmax(0, 1.6fr) minmax(0, 1.4fr) minmax(0, 8.5rem) minmax(0, 1.35fr) minmax(0, 1.25fr)
     minmax(0, 5rem);
 }
 
@@ -629,6 +659,8 @@ function openCreateBrigade() {
   background: var(--status-bad-solid);
 }
 
+.legend__filter { font-weight: 600; color: var(--text-primary); }
+
 .legend__count {
   margin-left: auto;
   font-weight: 600;
@@ -712,6 +744,31 @@ function openCreateBrigade() {
 
 .row--archived {
   color: var(--text-secondary);
+}
+
+.doc-mark {
+  flex: 0 0 auto;
+  padding-inline: 5px;
+  border-radius: var(--radius);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.row--expired .doc-mark {
+  background: var(--status-bad-bg);
+  color: var(--status-bad-fg);
+}
+
+@media (min-width: 861px) {
+  .doc-mark__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .row--expiring {
@@ -826,6 +883,18 @@ function openCreateBrigade() {
 
   .workers-rows .cell--fullName {
     grid-area: name;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    overflow: visible;
+  }
+
+  .workers-rows .cell--fullName small { white-space: nowrap; }
+
+  .workers-rows .cell--fullName :deep(.clip-text__label),
+  .workers-rows .cell--position :deep(.clip-text__label),
+  .workers-rows .cell--brigade :deep(.clip-text__label) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .workers-rows .cell--position {
@@ -905,5 +974,9 @@ function openCreateBrigade() {
   .cell--testing {
     display: none;
   }
+}
+@media (max-width: 360px) {
+  .page :deep(.page-header__tabs) { flex: 1 0 100%; }
+  .page :deep(.page-header__actions) { margin-left: 0; }
 }
 </style>
